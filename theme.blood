@@ -111,11 +111,6 @@ pub fn cell_bold(fg24: u32, bg24: u32) -> terminal.Style {
     cell_style_a(fg24, bg24, terminal.ATTR_BOLD)
 }
 
-/// 合并两个属性位集。
-pub fn attr_plus(a: terminal.Attr, b: terminal.Attr) -> terminal.Attr {
-    terminal.Attr { bits: a.bits | b.bits }
-}
-
 /// 对调色板逐项应用比例。
 pub fn palette_scale(c: Colors, f: f64) -> Colors {
     Colors {
@@ -150,7 +145,7 @@ pub fn hex_rgb(v: u32) -> (u8, u8, u8) {
 }
 
 /// 命令行输出用的前景色与样式前缀；`plain` 为真时返回空串。
-pub fn cli_sgr(plain: bool, rgb24: u32, bold: bool, dim: bool) -> str {
+priv fn cli_sgr(plain: bool, rgb24: u32, bold: bool, dim: bool) -> str {
     if plain { return "" }
     let (r, g, b) = hex_rgb(rgb24)
     let attrs = ""
@@ -161,7 +156,7 @@ pub fn cli_sgr(plain: bool, rgb24: u32, bold: bool, dim: bool) -> str {
 }
 
 /// 命令行输出着色：`plain` 为真时原样返回。
-pub fn cli_paint(plain: bool, rgb24: u32, bold: bool, dim: bool, text: str) -> str {
+priv fn cli_paint(plain: bool, rgb24: u32, bold: bool, dim: bool, text: str) -> str {
     if plain { return text.clone() }
     "${cli_sgr(plain, rgb24, bold, dim)}$text\u{1b}[0m"
 }

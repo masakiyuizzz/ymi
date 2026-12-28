@@ -174,7 +174,7 @@ pub fn picker_load_preview(mut p: PickerState) needs { std.sys.Fs, std.sys.Clock
         p.preview_modified = modified_text(st.modified)
     }
     let loaded = try { load_image_file(path)? } catch {
-        LoadError.Io { path: _ } => { p.preview_failed = true; p.preview_reason = "无法读取文件".clone(); return },
+        LoadError.Io { path: _ } => { p.preview_failed = true; p.preview_reason = "无法读取文件"; return },
         LoadError.Decode { path: _, reason } => { p.preview_failed = true; p.preview_reason = reason.clone(); return },
     }
     p.preview_loaded = true
@@ -219,12 +219,12 @@ pub fn picker_load_dir(mut p: PickerState, dir: str) -> bool needs { std.sys.Fs,
     p.parent_items.clear()
     let parent = parent_dir(dir)
     if !parent.is_empty() && parent != dir {
-        p.parent_items.push(DirItem { name: "..".clone(), path: parent.clone(), is_dir: true, ext: "".clone(), is_parent: true })
+        p.parent_items.push(DirItem { name: "..", path: parent.clone(), is_dir: true, ext: "", is_parent: true })
         let siblings = list_dir_items(parent)
         let i = 0u64
         while i < siblings.len() {
             if siblings[i].is_dir {
-                p.parent_items.push(DirItem { name: siblings[i].name.clone(), path: siblings[i].path.clone(), is_dir: true, ext: "".clone(), is_parent: false })
+                p.parent_items.push(DirItem { name: siblings[i].name.clone(), path: siblings[i].path.clone(), is_dir: true, ext: "", is_parent: false })
             }
             i += 1u64
         }

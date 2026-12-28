@@ -226,7 +226,7 @@ pub fn make_image(w: u32, h: u32, move pixels: Vec<u8>) -> image.Image {
 }
 
 /// 便于测试：构造纯色 RGBA 图像。
-pub fn solid_image(w: u32, h: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
+priv fn solid_image(w: u32, h: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
     let px = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 0u8)
     let i = 0u64
     while i + 3u64 < px.len() {
@@ -240,7 +240,7 @@ pub fn solid_image(w: u32, h: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
 }
 
 /// 读取 RGBA 缓冲区中某像素。
-pub fn pixel_at(buf: [u8], w: u64, x: u64, y: u64) -> (u8, u8, u8, u8) {
+priv fn pixel_at(buf: [u8], w: u64, x: u64, y: u64) -> (u8, u8, u8, u8) {
     let i = (y * w + x) * 4u64
     (buf[i], buf[i + 1u64], buf[i + 2u64], buf[i + 3u64])
 }

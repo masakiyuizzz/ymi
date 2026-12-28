@@ -140,6 +140,15 @@ test "十六色映射" {
     assert rgb_to_ansi16(0, 0, 255) == 4u8
 }
 
+test "Sixel 长游程分段与单字符格式" {
+    // 300 列纯白：RLE 必须写成 `!255@!45@`（计数后只跟一个字符）。
+    let px = Vec.filled<u8>(300u64 * 4u64, 255u8)
+    let s = sixel_encode(px, 300, 1)
+    assert s.contains("#239;2;100;100;100")
+    assert s.contains("#239!255@!45@")
+    assert !s.contains("!255@@")
+}
+
 test "流式半块真彩与 256 色输出" {
     // 1x1 单元格：上红下蓝。
     let buf: Vec<u8> = [255u8, 0, 0, 255, 0, 0, 255, 255]

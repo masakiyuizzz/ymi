@@ -46,16 +46,16 @@ fn app_new(cols: u16, rows: u16, override: Option<Protocol>, home: str) -> App {
         img_w: 1u32,
         img_h: 1u32,
         pixels: Vec.filled<u8>(4u64, 0u8),
-        fmt: "".clone(),
+        fmt: "",
         file_size: 0u64,
         channels: 4u8,
         has_alpha: false,
-        path: "".clone(),
-        dir: "".clone(),
+        path: "",
+        dir: "",
         siblings: Vec.with_capacity<DirItem>(16u64),
         sibling_idx: -1i64,
         vt: ViewTransform {},
-        load_error: "".clone(),
+        load_error: "",
         picker: picker_new(),
         modal: ModalKind.None,
         protocol: Protocol.Half,
@@ -102,7 +102,7 @@ fn app_load_file(mut app: App, path: str, reset_vt: bool) needs { std.sys.Fs } {
         app.pixels = loaded.img.pixels
         true
     } catch {
-        LoadError.Io { path: _ } => { app.has_img = false; app.load_error = "无法读取文件：路径不存在或没有读取权限".clone(); false },
+        LoadError.Io { path: _ } => { app.has_img = false; app.load_error = "无法读取文件：路径不存在或没有读取权限"; false },
         LoadError.Decode { path: _, reason } => { app.has_img = false; app.load_error = reason.clone(); false },
     }
     let _ = ok
@@ -175,14 +175,14 @@ fn picker_go_parent(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
     if !parent.is_empty() { let _ = picker_load_dir(mut app.picker, parent) }
 }
 
-fn viewer_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Clock } {
+fn viewer_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, std.sys.FsSys, std.sys.Clock } {
     let _ = now
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
     if (code == 'c' && ctrl) || code == 3u32 { app.quit = true; return }
     if code == 'q' || code == terminal.KEY_ESCAPE { app.quit = true; return }
     if code == 'o' || code == 'O' || code == terminal.KEY_TAB {
         let dir = if !app.dir.is_empty() { app.dir.clone() } else { absolute_path(".") }
-        let sel = if app.has_img { app.path.clone() } else { "".clone() }
+        let sel = if app.has_img { app.path.clone() } else { "" }
         app_open_picker(mut app, dir, sel)
         return
     }
@@ -219,7 +219,7 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
     if code == terminal.KEY_ESCAPE {
         if !app.picker.filter.is_empty() {
-            picker_set_filter(mut app.picker, "".clone())
+            picker_set_filter(mut app.picker, "")
         } else {
             app.modal = ModalKind.None
             app.overlay_key += 1u64
@@ -251,7 +251,7 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
     if code == terminal.KEY_RIGHT || code == terminal.KEY_ENTER { picker_activate(mut app); return }
     if code == terminal.KEY_BACKSPACE {
         if !app.picker.filter.is_empty() {
-            let nf = drop_last_char(app.picker.filter.clone())
+            let nf = drop_last_char(app.picker.filter)
             picker_set_filter(mut app.picker, nf)
         } else {
             picker_go_parent(mut app)
@@ -263,7 +263,7 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
         app.overlay_key += 1u64
         return
     }
-    if ctrl && code == 'u' { picker_set_filter(mut app.picker, "".clone()); return }
+    if ctrl && code == 'u' { picker_set_filter(mut app.picker, ""); return }
     if !ctrl && code >= 32u32 && code != 127u32 {
         if app.picker.filter.len() < 48u64 {
             let nf = app.picker.filter.clone()
@@ -387,7 +387,7 @@ fn handle_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
     if kind == terminal.MOUSE_RELEASE { app.drag_active = false; return }
 }
 
-fn handle_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Clock } {
+fn handle_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, std.sys.FsSys, std.sys.Clock } {
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
     if (code == 'c' && ctrl) || code == 3u32 { app.quit = true; return }
     if app.modal is .Picker { picker_key(mut app, code, mods, now); return }
@@ -395,7 +395,7 @@ fn handle_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
     viewer_key(mut app, code, mods, now)
 }
 
-fn handle_event(mut app: App, mut u: terminal.Screen, ev: terminal.Event, now: u64) needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Clock } {
+fn handle_event(mut app: App, mut u: terminal.Screen, ev: terminal.Event, now: u64) needs { std.sys.Fs, std.sys.FsSys, std.sys.Clock } {
     match ev {
         .Key { code, mods, kind, key: _, us_key: _ } => {
             if kind != terminal.KEY_RELEASE { handle_key(mut app, code, mods, now) }
@@ -491,7 +491,7 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
     }
     let ws1 = h.size()
     let metrics1 = metrics_from_host(ws1, metrics0)
-    let home = std.sys.Env.var("HOME") ?? "".clone()
+    let home = std.sys.Env.var("HOME") ?? ""
     let app = app_new(u.cols, u.rows, protocol, home)
     app.cell_w = metrics1.cell_w
     app.cell_h = metrics1.cell_h

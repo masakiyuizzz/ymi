@@ -242,8 +242,8 @@ pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, 
 pub fn run_stream(path: str, opts: StreamOptions) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     let loaded = try { load_image_file(path)? } catch {
-        LoadError.Io { path } => { print_load_error(opts.plain, true, path); return 1u8 },
-        LoadError.Decode { path, reason } => { print_decode_error(opts.plain, path, reason); return 1u8 },
+        LoadError.Io { path: bad } => { print_load_error(opts.plain, true, bad); return 1u8 },
+        LoadError.Decode { path: bad, reason } => { print_decode_error(opts.plain, bad, reason); return 1u8 },
     }
     let metrics0 = terminal_metrics()
     let caps0 = terminal.caps_from_env()

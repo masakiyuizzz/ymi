@@ -146,7 +146,7 @@ pub fn draw_frame(mut app: App, mut u: terminal.Screen) {
     }
 }
 
-fn draw_viewer_base(app: App, mut g: terminal.Grid, c: Colors, modal_active: bool, overlay_covers: bool) {
+priv fn draw_viewer_base(app: App, mut g: terminal.Grid, c: Colors, modal_active: bool, overlay_covers: bool) {
     if app.cols == 0u16 || app.rows == 0u16 { return }
     let full = ui.tokens.Area { x: 0u16, y: 0u16, w: app.cols, h: app.rows }
     fill_bg(mut g, full, c.base)
@@ -197,7 +197,7 @@ fn draw_header(app: App, mut g: terminal.Grid, c: Colors) {
     }
     let chip = "◆ ${protocol_badge(app.protocol)}"
     let chip_cols = text_cols(chip)
-    let idx_text = if app.siblings.len() > 0u64 && app.sibling_idx >= 0i64 { "${app.sibling_idx + 1i64} / ${app.siblings.len()}" } else { "".clone() }
+    let idx_text = if app.siblings.len() > 0u64 && app.sibling_idx >= 0i64 { "${app.sibling_idx + 1i64} / ${app.siblings.len()}" } else { "" }
     let idx_cols = text_cols(idx_text)
     let right_w = chip_cols + if idx_cols > 0u64 { idx_cols + 2u64 } else { 0u64 }
     let chip_x = if cols > right_w + 3u64 { cols - right_w - 2u64 } else { cols }
@@ -224,7 +224,7 @@ fn draw_header(app: App, mut g: terminal.Grid, c: Colors) {
         } else if !app.dir.is_empty() {
             home_short(app.dir, app.home)
         } else {
-            "~".clone()
+            "~"
         }
         let fitted = fit_cols_mid(path_text, path_end - mut_x - 1u64)
         let _ = put_at(mut g, mut_x + 1u64, 0u64, path_end, fitted, cell_style(if app.has_img { c.text } else { c.dim }, c.surface))
@@ -485,9 +485,9 @@ fn draw_mid_pane(mut app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Are
         let msg = if !app.picker.message.is_empty() {
             app.picker.message.clone()
         } else if !app.picker.filter.is_empty() {
-            "没有匹配的条目".clone()
+            "没有匹配的条目"
         } else {
-            "此目录没有图片".clone()
+            "此目录没有图片"
         }
         let cy = y0 + if h > 1u64 { h / 2u64 - 1u64 } else { 0u64 }
         put_centered(mut g, x0, w, cy, msg, cell_bold(c.muted, c.modal))
@@ -522,7 +522,7 @@ fn draw_mid_pane(mut app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Are
         } else {
             mut_x = put_at(mut g, mut_x, y, max_x, "◆ ", cell_style(if selected { c.accent } else { c.accent_soft }, bg))
         }
-        let badge = if is_dir { "目录".clone() } else { format_badge(ext) }
+        let badge = if is_dir { "目录" } else { format_badge(ext) }
         let bw = text_cols(badge)
         let badge_x = if max_x > bw + 1u64 { max_x - bw - 1u64 } else { max_x }
         let name_w = if badge_x > mut_x + 1u64 { badge_x - mut_x - 1u64 } else if max_x > mut_x { max_x - mut_x } else { 0u64 }
@@ -621,7 +621,7 @@ fn draw_preview_pane(app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Are
     }
     if info_y + 3u64 < y0 + h { let _ = preview_pair(mut g, px, info_y + 3u64, max_x, c, "体积 ", fit_cols(human_size(app.picker.preview_size), if pw > 5u64 { pw - 5u64 } else { 1u64 }), c.text) }
     if info_y + 4u64 < y0 + h {
-        let mt = if app.picker.preview_modified.is_empty() { "未知".clone() } else { app.picker.preview_modified.clone() }
+        let mt = if app.picker.preview_modified.is_empty() { "未知" } else { app.picker.preview_modified.clone() }
         let _ = preview_pair(mut g, px, info_y + 4u64, max_x, c, "修改 ", fit_cols(mt, if pw > 5u64 { pw - 5u64 } else { 1u64 }), c.muted)
     }
 }

@@ -122,7 +122,7 @@ priv fn bytes_to_text(b: std.bytes.Bytes) -> str {
 priv fn tiny_loaded() -> LoadedImage {
     LoadedImage {
         img: image.Image { w: 2u32, h: 1u32, pixels: [255u8, 255, 255, 255, 0, 0, 0, 255] },
-        fmt: "PNG".clone(),
+        fmt: "PNG",
         file_size: 8u64,
         channels: 4u8,
         has_alpha: false,
@@ -182,16 +182,16 @@ test "流式尺寸适配" {
 
 test "筛选视图与滚动窗口" {
     let p = picker_new()
-    p.all.push(DirItem { name: "night".clone(), path: "/tmp/night".clone(), is_dir: true, ext: "".clone(), is_parent: false })
-    p.all.push(DirItem { name: "alpha.png".clone(), path: "/tmp/alpha.png".clone(), is_dir: false, ext: "png".clone(), is_parent: false })
-    p.all.push(DirItem { name: "beta.jpg".clone(), path: "/tmp/beta.jpg".clone(), is_dir: false, ext: "jpg".clone(), is_parent: false })
-    p.filter = "a".clone()
+    p.all.push(DirItem { name: "night", path: "/tmp/night", is_dir: true, ext: "", is_parent: false })
+    p.all.push(DirItem { name: "alpha.png", path: "/tmp/alpha.png", is_dir: false, ext: "png", is_parent: false })
+    p.all.push(DirItem { name: "beta.jpg", path: "/tmp/beta.jpg", is_dir: false, ext: "jpg", is_parent: false })
+    p.filter = "a"
     picker_build_view(mut p)
     assert p.view.len() == 2u64 && p.view[0] == 1u64 && p.view[1] == 2u64
-    p.filter = "ta".clone()
+    p.filter = "ta"
     picker_build_view(mut p)
     assert p.view.len() == 1u64 && p.view[0] == 2u64
-    p.filter = "zzz".clone()
+    p.filter = "zzz"
     picker_build_view(mut p)
     assert p.view.is_empty() && p.selected == 0u64
     // 滚动窗口测试
@@ -213,10 +213,10 @@ test "筛选视图与滚动窗口" {
 }
 
 test "目录条目排序比较" {
-    let d1 = DirItem { name: "beta".clone(), path: "".clone(), is_dir: true, ext: "".clone(), is_parent: false }
-    let d2 = DirItem { name: "Alpha".clone(), path: "".clone(), is_dir: true, ext: "".clone(), is_parent: false }
-    let f1 = DirItem { name: "aaa.png".clone(), path: "".clone(), is_dir: false, ext: "png".clone(), is_parent: false }
-    let up = DirItem { name: "..".clone(), path: "".clone(), is_dir: true, ext: "".clone(), is_parent: true }
+    let d1 = DirItem { name: "beta", path: "", is_dir: true, ext: "", is_parent: false }
+    let d2 = DirItem { name: "Alpha", path: "", is_dir: true, ext: "", is_parent: false }
+    let f1 = DirItem { name: "aaa.png", path: "", is_dir: false, ext: "png", is_parent: false }
+    let up = DirItem { name: "..", path: "", is_dir: true, ext: "", is_parent: true }
     assert cmp_dir_items(up, d1) is .Less
     assert cmp_dir_items(d1, d2) is .Greater
     assert cmp_dir_items(d1, f1) is .Less

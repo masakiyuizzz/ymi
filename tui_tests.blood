@@ -30,27 +30,27 @@ priv fn screen_all(u: terminal.Screen) -> str {
 }
 
 priv fn test_app_loaded(cols: u16, rows: u16) -> App {
-    let app = app_new(cols, rows, .None, "/home/tester".clone())
+    let app = app_new(cols, rows, .None, "/home/tester")
     app.has_img = true
     app.img_w = 2u32
     app.img_h = 1u32
     app.pixels = [255u8, 255, 255, 255, 0, 0, 0, 255]
-    app.fmt = "PNG".clone()
+    app.fmt = "PNG"
     app.file_size = 2048u64
     app.channels = 4u8
     app.has_alpha = false
-    app.path = "/home/tester/pics/sunrise.png".clone()
-    app.dir = "/home/tester/pics".clone()
-    app.siblings.push(DirItem { name: "sunrise.png".clone(), path: app.path.clone(), is_dir: false, ext: "png".clone(), is_parent: false })
-    app.siblings.push(DirItem { name: "sunset.jpg".clone(), path: "/home/tester/pics/sunset.jpg".clone(), is_dir: false, ext: "jpg".clone(), is_parent: false })
+    app.path = "/home/tester/pics/sunrise.png"
+    app.dir = "/home/tester/pics"
+    app.siblings.push(DirItem { name: "sunrise.png", path: app.path.clone(), is_dir: false, ext: "png", is_parent: false })
+    app.siblings.push(DirItem { name: "sunset.jpg", path: "/home/tester/pics/sunset.jpg", is_dir: false, ext: "jpg", is_parent: false })
     app.sibling_idx = 0i64
     app
 }
 
 test "空状态查看器布局" {
-    let app = app_new(100u16, 30u16, .None, "/home/tester".clone())
+    let app = app_new(100u16, 30u16, .None, "/home/tester")
     app.protocol = Protocol.Half
-    app.dir = "/home/tester/pics".clone()
+    app.dir = "/home/tester/pics"
     let u = test_screen(100u16, 30u16)
     draw_frame(mut app, mut u)
     let row0 = screen_row(u, 0u64)
@@ -99,8 +99,8 @@ test "图形覆盖协议不绘制半块回退" {
 test "错误状态显示原因与路径" {
     let app = test_app_loaded(100u16, 30u16)
     app.has_img = false
-    app.load_error = "暂不支持该图片格式".clone()
-    app.path = "/home/tester/pics/broken.png".clone()
+    app.load_error = "暂不支持该图片格式"
+    app.path = "/home/tester/pics/broken.png"
     app.protocol = Protocol.Half
     let u = test_screen(100u16, 30u16)
     draw_frame(mut app, mut u)
@@ -112,20 +112,20 @@ test "错误状态显示原因与路径" {
 }
 
 test "选图弹窗三栏与筛选摘要" {
-    let app = app_new(100u16, 30u16, .None, "/home/tester".clone())
+    let app = app_new(100u16, 30u16, .None, "/home/tester")
     app.protocol = Protocol.Half
     app.modal = ModalKind.Picker
-    app.picker.cwd = "/home/tester/pics".clone()
-    app.picker.all.push(DirItem { name: "night".clone(), path: "/home/tester/pics/night".clone(), is_dir: true, ext: "".clone(), is_parent: false })
-    app.picker.all.push(DirItem { name: "alpha.png".clone(), path: "/home/tester/pics/alpha.png".clone(), is_dir: false, ext: "png".clone(), is_parent: false })
-    app.picker.all.push(DirItem { name: "beta.jpg".clone(), path: "/home/tester/pics/beta.jpg".clone(), is_dir: false, ext: "jpg".clone(), is_parent: false })
-    app.picker.parent_items.push(DirItem { name: "..".clone(), path: "/home/tester".clone(), is_dir: true, ext: "".clone(), is_parent: true })
-    app.picker.parent_items.push(DirItem { name: "pics".clone(), path: "/home/tester/pics".clone(), is_dir: true, ext: "".clone(), is_parent: false })
+    app.picker.cwd = "/home/tester/pics"
+    app.picker.all.push(DirItem { name: "night", path: "/home/tester/pics/night", is_dir: true, ext: "", is_parent: false })
+    app.picker.all.push(DirItem { name: "alpha.png", path: "/home/tester/pics/alpha.png", is_dir: false, ext: "png", is_parent: false })
+    app.picker.all.push(DirItem { name: "beta.jpg", path: "/home/tester/pics/beta.jpg", is_dir: false, ext: "jpg", is_parent: false })
+    app.picker.parent_items.push(DirItem { name: "..", path: "/home/tester", is_dir: true, ext: "", is_parent: true })
+    app.picker.parent_items.push(DirItem { name: "pics", path: "/home/tester/pics", is_dir: true, ext: "", is_parent: false })
     app.picker.view.push(0u64)
     app.picker.view.push(1u64)
     app.picker.view.push(2u64)
     app.picker.selected = 1u64
-    app.picker.filter = "a".clone()
+    app.picker.filter = "a"
     app.picker.preview_is_dir = true
     let u = test_screen(100u16, 30u16)
     draw_frame(mut app, mut u)
@@ -173,7 +173,7 @@ test "按键说明弹窗内容与关闭后恢复" {
 }
 
 test "极小终端提示" {
-    let app = app_new(24u16, 6u16, .None, "/home/tester".clone())
+    let app = app_new(24u16, 6u16, .None, "/home/tester")
     let u = test_screen(24u16, 6u16)
     draw_frame(mut app, mut u)
     let all = screen_all(u)
@@ -185,8 +185,5 @@ test "属性合并与调色板压暗" {
     let c = palette_main()
     let d = palette_dim(c)
     assert d.base < c.base && d.text < c.text && d.shadow == c.shadow
-    let a = attr_plus(terminal.ATTR_BOLD, terminal.ATTR_DIM)
-    assert terminal.attr_has(a, terminal.ATTR_BOLD) && terminal.attr_has(a, terminal.ATTR_DIM)
-    assert !terminal.attr_has(a, terminal.ATTR_UNDERLINE)
     assert darken_hex(0xffffff, 0.5) == 0x808080u32
 }

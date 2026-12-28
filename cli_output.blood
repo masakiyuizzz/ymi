@@ -39,7 +39,7 @@ pub fn print_warn(plain: bool, msg: str) needs { std.sys.Stdio } {
 }
 
 /// 读取失败提示。
-pub fn print_load_error(plain: bool, is_io: bool, path: str) needs { std.sys.Stdio } {
+priv fn print_load_error(plain: bool, is_io: bool, path: str) needs { std.sys.Stdio } {
     if is_io {
         print_error(plain, "无法读取图片", "路径   $path", "请检查路径是否存在、是否为目录，或是否有读取权限")
     } else {
@@ -137,7 +137,7 @@ pub fn help_text(plain: bool) -> str {
     out.push("\n\n")
     let title = cli_paint(plain, c.accent, true, false, "用法")
     out.push("$title\n")
-    let usage: [str; 8] = [
+    let usage: [str; 7] = [
         "ymi [选项] <图片>          流式输出图片（类似 chafa）",
         "ymi                      打开交互式 TUI 选图弹窗",
         "ymi <目录>                在指定目录打开选图弹窗",
@@ -145,11 +145,10 @@ pub fn help_text(plain: bool) -> str {
         "ymi info <图片>           查看图片信息",
         "ymi -v | --version       简短 / 详细版本信息",
         "ymi -h | --help          显示本帮助",
-        "",
     ]
     for li in 0..usage.len() {
         let line = usage[li].clone()
-        if line.is_empty() { out.push("\n") } else { out.push("  ${cli_paint(plain, c.text, false, false, line)}\n") }
+        out.push("  ${cli_paint(plain, c.text, false, false, line)}\n")
     }
     out.push("\n")
     out.push(cli_paint(plain, c.accent, true, false, "选项"))
@@ -170,13 +169,12 @@ pub fn help_text(plain: bool) -> str {
     out.push("\n")
     out.push(cli_paint(plain, c.accent, true, false, "TUI 按键"))
     out.push("\n")
-    let keys: [str; 6] = [
+    let keys: [str; 5] = [
         "↑↓←→ / 鼠标拖动          平移图片          + / - / 滚轮   缩放",
         "r / R                    旋转 ±90°         . / ,          旋转 ±15°",
         "m / M                    水平 / 垂直镜像    0 / x          适应窗口 / 重置",
         "o 或 Tab                 打开选图弹窗      n / p          下一张 / 上一张",
         "?                        按键说明          q              退出",
-        "",
     ]
     for li in 0..keys.len() {
         let line = keys[li].clone()
@@ -186,8 +184,8 @@ pub fn help_text(plain: bool) -> str {
     out.push(cli_paint(plain, c.accent, true, false, "选图弹窗"))
     out.push("\n")
     let picker: [str; 2] = [
-        "↑↓ / j k 选择 · → 或 Enter 打开 · ← / Backspace 返回上级 · Esc 关闭",
-        "直接输入即筛选 · ~ 主目录 · / 根目录 · 鼠标单击选中 · 滚轮浏览",
+        "↑↓ / Home / End 选择 · → 或 Enter 打开 · ← / Backspace 返回上级 · Esc 关闭",
+        "直接输入即筛选 · 鼠标单击选中，再次单击打开 · 滚轮浏览",
     ]
     for li in 0..picker.len() {
         let line = picker[li].clone()

@@ -32,7 +32,7 @@ pub fn protocol_key(p: Protocol) -> str {
 }
 
 /// 协议的中文简短标签。
-pub fn protocol_label(p: Protocol) -> str {
+priv fn protocol_label(p: Protocol) -> str {
     match p {
         .Kitty => "Kitty 图形",
         .Iterm => "iTerm2 内联",
@@ -82,7 +82,7 @@ pub fn env_iterm_hint() -> bool needs { std.sys.Env } {
 }
 
 /// 自动协议选择：优先真实探测结果，其次环境提示，最后按终端色深回退。
-pub fn auto_protocol(caps: terminal.Caps, tty_out: bool, kitty_env: bool, iterm_env: bool) -> Protocol {
+priv fn auto_protocol(caps: terminal.Caps, tty_out: bool, kitty_env: bool, iterm_env: bool) -> Protocol {
     match caps.resolve_image_protocol() {
         .Kitty => return .Kitty,
         .Sixel => return .Sixel,
@@ -221,11 +221,9 @@ fn sixel_flush(mut out: str, ch: u8, run_len: u64) {
         if take >= 2u64 {
             out.push_scalar(33u32)
             std.text.push_u64(mut out, take)
-        }
-        let k = 0u64
-        while k < take {
             out.push_scalar(ch.to_u32())
-            k += 1u64
+        } else {
+            out.push_scalar(ch.to_u32())
         }
         left -= take
     }
