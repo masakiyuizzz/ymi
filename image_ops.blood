@@ -1,0 +1,246 @@
+/// 图像查看变换：镜像、任意角度旋转、缩放与平移，以及软件重采样。
+namespace ymi_blood
+
+const PI: f64 = 3.141592653589793
+
+/// 视图变换。`zoom` 相对“适应窗口”为 1.0；`pan_x/pan_y` 是相对输出尺寸的比例。
+@derive(Copy, Eq, Show)
+pub struct ViewTransform {
+    zoom: f64 = 1.0
+    rotation: i32 = 0
+    mirror_h: bool = false
+    mirror_v: bool = false
+    pan_x: f64 = 0.0
+    pan_y: f64 = 0.0
+}
+
+/// 归一化到 0..359 度。
+pub fn norm_rotation(deg: i32) -> i32 {
+    let d = deg % 360
+    if d < 0 { d + 360 } else { d }
+}
+
+/// 顺时针旋转若干度（保持平移，随后由 `clamp_view` 收敛）。
+pub fn rotate_view(vt: ViewTransform, delta_deg: i32) -> ViewTransform {
+    let out = vt
+    out.rotation = norm_rotation(vt.rotation + delta_deg)
+    out
+}
+
+/// 切换水平镜像。
+pub fn mirror_h_view(vt: ViewTransform) -> ViewTransform {
+    let out = vt
+    out.mirror_h = !vt.mirror_h
+    out
+}
+
+/// 切换垂直镜像。
+pub fn mirror_v_view(vt: ViewTransform) -> ViewTransform {
+    let out = vt
+    out.mirror_v = !vt.mirror_v
+    out
+}
+
+/// 适应窗口：缩放回到 1.0 并居中。
+pub fn fit_view(vt: ViewTransform) -> ViewTransform {
+    let out = vt
+    out.zoom = 1.0
+    out.pan_x = 0.0
+    out.pan_y = 0.0
+    out
+}
+
+/// 重置全部视图状态。
+pub fn reset_view() -> ViewTransform { ViewTransform {} }
+
+fn abs_f64(x: f64) -> f64 { if x < 0.0 { -x } else { x } }
+
+fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn clamp_u8(v: f64) -> u8 {
+    if v <= 0.0 { 0u8 } else if v >= 255.0 { 255u8 } else { (v + 0.5).to_u8() }
+}
+
+/// 旋转后的外接矩形尺寸（源像素单位）。
+pub fn rotated_bounds(sw: f64, sh: f64, rotation: i32) -> (f64, f64) {
+    let rad = norm_rotation(rotation).to_f64() * PI / 180.0
+    let c = abs_f64(std.f64.cos(rad))
+    let s = abs_f64(std.f64.sin(rad))
+    (c * sw + s * sh, s * sw + c * sh)
+}
+
+/// 适应窗口时每个源像素对应的输出像素数。
+pub fn fit_scale_px(sw: u32, sh: u32, rotation: i32, out_w: f64, out_h: f64) -> f64 {
+    if sw == 0u32 || sh == 0u32 || out_w <= 0.0 || out_h <= 0.0 { return 0.0 }
+    let (bw, bh) = rotated_bounds(sw.to_f64(), sh.to_f64(), rotation)
+    if bw <= 0.0 || bh <= 0.0 { return 0.0 }
+    std.num.min<f64>(out_w / bw, out_h / bh)
+}
+
+/// 把平移限制在图像边界内；缩小到完全可见时自动居中。
+pub fn clamp_view(vt: ViewTransform, sw: u32, sh: u32, out_w: u32, out_h: u32) -> ViewTransform {
+    let out = vt
+    if sw == 0u32 || sh == 0u32 || out_w == 0u32 || out_h == 0u32 {
+        out.pan_x = 0.0
+        out.pan_y = 0.0
+        return out
+    }
+    let (bw, bh) = rotated_bounds(sw.to_f64(), sh.to_f64(), vt.rotation)
+    let fit = fit_scale_px(sw, sh, vt.rotation, out_w.to_f64(), out_h.to_f64())
+    let scale = fit * vt.zoom
+    let mx = std.num.max<f64>(0.0, (bw * scale - out_w.to_f64()) / (2.0 * out_w.to_f64()))
+    let my = std.num.max<f64>(0.0, (bh * scale - out_h.to_f64()) / (2.0 * out_h.to_f64()))
+    out.pan_x = clamp_f64(vt.pan_x, -mx, mx)
+    out.pan_y = clamp_f64(vt.pan_y, -my, my)
+    out
+}
+
+/// 平移（参数为输出尺寸比例），并限制在边界内。
+pub fn pan_view(vt: ViewTransform, dx: f64, dy: f64, sw: u32, sh: u32, out_w: u32, out_h: u32) -> ViewTransform {
+    let out = vt
+    out.pan_x = vt.pan_x + dx
+    out.pan_y = vt.pan_y + dy
+    clamp_view(out, sw, sh, out_w, out_h)
+}
+
+/// 按倍数缩放，范围 0.25x..16x。
+pub fn zoom_view(vt: ViewTransform, factor: f64, sw: u32, sh: u32, out_w: u32, out_h: u32) -> ViewTransform {
+    let out = vt
+    out.zoom = clamp_f64(vt.zoom * factor, 0.25, 16.0)
+    clamp_view(out, sw, sh, out_w, out_h)
+}
+
+/// 输出缓冲区建议像素尺寸：在给定上限内尽量接近终端像素区域并保持宽高比。
+pub fn buffer_dims(pw: u32, ph: u32, max_pixels: u64) -> (u32, u32) {
+    if pw == 0u32 || ph == 0u32 { return (1u32, 1u32) }
+    let pixels = pw.to_f64() * ph.to_f64()
+    let cap = max_pixels.to_f64()
+    if pixels <= cap { return (pw, ph) }
+    let scale = std.f64.sqrt(cap / pixels)
+    let w = (pw.to_f64() * scale).to_u32()
+    let h = (ph.to_f64() * scale).to_u32()
+    (std.num.max<u32>(w, 1u32), std.num.max<u32>(h, 1u32))
+}
+
+/// 单点双线性邻居：返回已乘 alpha 与权重的 `(r, g, b, a)`。
+fn sample_px(src: [u8], swi: i64, shi: i64, x: i64, y: i64, weight: f64) -> (f64, f64, f64, f64) {
+    if weight <= 0.0 || x < 0i64 || y < 0i64 || x >= swi || y >= shi { return (0.0, 0.0, 0.0, 0.0) }
+    let i = ((y * swi + x) * 4i64).to_u64()
+    let a = src[i + 3u64].to_f64() * (1.0 / 255.0) * weight
+    (src[i].to_f64() * a, src[i + 1u64].to_f64() * a, src[i + 2u64].to_f64() * a, a)
+}
+
+/// 将源图渲染为不透明 RGBA 输出（背景为棋盘格或纯色），应用完整视图变换。
+/// `checker` 为棋盘格边长（0 表示使用纯色 `bg_a`）；`dim` 用于弹窗底层压暗。
+pub fn render_pixels(
+    src: [u8], sw: u32, sh: u32, vt: ViewTransform,
+    out_w: u32, out_h: u32, bg_a: u32, bg_b: u32, checker: u32, dim: f64,
+) -> Vec<u8> {
+    let buf = Vec.filled<u8>(out_w.to_u64() * out_h.to_u64() * 4u64, 255u8)
+    let ow = out_w.to_f64()
+    let oh = out_h.to_f64()
+    let cxf = ow * 0.5
+    let cyf = oh * 0.5
+    let px = vt.pan_x * ow
+    let py = vt.pan_y * oh
+    let rad = norm_rotation(vt.rotation).to_f64() * PI / 180.0
+    let cos_v = std.f64.cos(rad)
+    let sin_v = std.f64.sin(rad)
+    let fit = fit_scale_px(sw, sh, vt.rotation, ow, oh)
+    let scale = fit * vt.zoom
+    let inv_scale = if scale > 0.0 { 1.0 / scale } else { 0.0 }
+    let swf = sw.to_f64()
+    let shf = sh.to_f64()
+    let hcx = swf * 0.5
+    let hcy = shf * 0.5
+    let bg_a_r = ((bg_a >> 16) & 0xff).to_f64()
+    let bg_a_g = ((bg_a >> 8) & 0xff).to_f64()
+    let bg_a_b = (bg_a & 0xff).to_f64()
+    let bg_b_r = ((bg_b >> 16) & 0xff).to_f64()
+    let bg_b_g = ((bg_b >> 8) & 0xff).to_f64()
+    let bg_b_b = (bg_b & 0xff).to_f64()
+    let swi = sw.to_i64()
+    let shi = sh.to_i64()
+    let ck = checker.to_u64()
+    let dimv = clamp_f64(dim, 0.0, 1.0)
+    let y = 0u32
+    while y < out_h {
+        let x = 0u32
+        while x < out_w {
+            let dx = x.to_f64() + 0.5 - cxf - px
+            let dy = y.to_f64() + 0.5 - cyf - py
+            let rx0 = dx * cos_v + dy * sin_v
+            let ry0 = -dx * sin_v + dy * cos_v
+            let rx = if vt.mirror_h { -rx0 } else { rx0 }
+            let ry = if vt.mirror_v { -ry0 } else { ry0 }
+            let fx = hcx + rx * inv_scale - 0.5
+            let fy = hcy + ry * inv_scale - 0.5
+            let x0 = std.f64.floor(fx).to_i64()
+            let y0 = std.f64.floor(fy).to_i64()
+            let tx = fx - x0.to_f64()
+            let ty = fy - y0.to_f64()
+            let (r00, g00, b00, a00) = sample_px(src, swi, shi, x0, y0, (1.0 - tx) * (1.0 - ty))
+            let (r10, g10, b10, a10) = sample_px(src, swi, shi, x0 + 1i64, y0, tx * (1.0 - ty))
+            let (r01, g01, b01, a01) = sample_px(src, swi, shi, x0, y0 + 1i64, (1.0 - tx) * ty)
+            let (r11, g11, b11, a11) = sample_px(src, swi, shi, x0 + 1i64, y0 + 1i64, tx * ty)
+            let ar = r00 + r10 + r01 + r11
+            let ag = g00 + g10 + g01 + g11
+            let ab = b00 + b10 + b01 + b11
+            let aa = a00 + a10 + a01 + a11
+            let use_b = ck > 0u64 && (((x.to_u64() / ck) + (y.to_u64() / ck)) % 2u64 == 1u64)
+            let br = if use_b { bg_b_r } else { bg_a_r }
+            let bgc = if use_b { bg_b_g } else { bg_a_g }
+            let bb = if use_b { bg_b_b } else { bg_a_b }
+            let keep = 1.0 - aa
+            let rr = (br * keep + ar) * dimv
+            let gg = (bgc * keep + ag) * dimv
+            let bl = (bb * keep + ab) * dimv
+            let idx = (y.to_u64() * out_w.to_u64() + x.to_u64()) * 4u64
+            buf[idx] = clamp_u8(rr)
+            buf[idx + 1u64] = clamp_u8(gg)
+            buf[idx + 2u64] = clamp_u8(bl)
+            buf[idx + 3u64] = 255u8
+            x += 1u32
+        }
+        y += 1u32
+    }
+    buf
+}
+
+/// 像素亮度（0..255，BT.709 近似整数权重）。
+pub fn luminance(r: u8, g: u8, b: u8) -> u64 {
+    (2126u64 * r.to_u64() + 7152u64 * g.to_u64() + 722u64 * b.to_u64()) / 10000u64
+}
+
+/// 把亮度映射到 ASCII 色阶索引。
+pub fn ramp_index(lum: u64, levels: u64) -> u64 {
+    if levels <= 1u64 { return 0u64 }
+    std.num.min<u64>((lum * (levels - 1u64) + 127u64) / 255u64, levels - 1u64)
+}
+
+/// 构造 image 包使用的图像值。
+pub fn make_image(w: u32, h: u32, move pixels: Vec<u8>) -> image.Image {
+    image.Image { w, h, pixels }
+}
+
+/// 便于测试：构造纯色 RGBA 图像。
+pub fn solid_image(w: u32, h: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
+    let px = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 0u8)
+    let i = 0u64
+    while i + 3u64 < px.len() {
+        px[i] = r
+        px[i + 1u64] = g
+        px[i + 2u64] = b
+        px[i + 3u64] = a
+        i += 4u64
+    }
+    px
+}
+
+/// 读取 RGBA 缓冲区中某像素。
+pub fn pixel_at(buf: [u8], w: u64, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let i = (y * w + x) * 4u64
+    (buf[i], buf[i + 1u64], buf[i + 2u64], buf[i + 3u64])
+}

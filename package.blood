@@ -1,0 +1,13 @@
+/// ymi_blood：终端图片查看器 `ymi`。
+Package {
+    name: "ymi_blood"
+    version: "0.1.0"
+    entry: "ymi_blood.main"
+    toolchain: "0.0.25"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

@@ -1,0 +1,172 @@
+/// 界面与命令行输出的统一配色。
+namespace ymi_blood
+
+/// 24 位 RGB 调色板。
+@derive(Copy, Eq, Show)
+pub struct Colors {
+    base: u32
+    surface: u32
+    surface2: u32
+    modal: u32
+    modal_alt: u32
+    border: u32
+    border_hot: u32
+    text: u32
+    strong: u32
+    muted: u32
+    dim: u32
+    accent: u32
+    accent_soft: u32
+    amber: u32
+    green: u32
+    red: u32
+    magenta: u32
+    selection: u32
+    selection_soft: u32
+    shadow: u32
+    checker_a: u32
+    checker_b: u32
+}
+
+/// 主界面深色主题。
+pub fn palette_main() -> Colors {
+    Colors {
+        base: 0x0a0f15,
+        surface: 0x0f1720,
+        surface2: 0x162230,
+        modal: 0x101a26,
+        modal_alt: 0x0c141d,
+        border: 0x26384c,
+        border_hot: 0x5cc8ff,
+        text: 0xdbe7f3,
+        strong: 0xf5f9fd,
+        muted: 0x8fa3b8,
+        dim: 0x5d7188,
+        accent: 0x5cc8ff,
+        accent_soft: 0x9bdcff,
+        amber: 0xffb86b,
+        green: 0x7ee787,
+        red: 0xff7b72,
+        magenta: 0xd2a8ff,
+        selection: 0x1a3b57,
+        selection_soft: 0x142b3f,
+        shadow: 0x03060a,
+        checker_a: 0x131b25,
+        checker_b: 0x1b2633,
+    }
+}
+
+/// 按比例压暗一个十六进制颜色。
+pub fn darken_hex(v: u32, factor: f64) -> u32 {
+    let r = ((v >> 16) & 0xff).to_f64() * factor
+    let g = ((v >> 8) & 0xff).to_f64() * factor
+    let b = (v & 0xff).to_f64() * factor
+    let rr = if r < 3.0 { 3u64 } else { (r + 0.5).to_u64() }
+    let gg = if g < 3.0 { 3u64 } else { (g + 0.5).to_u64() }
+    let bb = if b < 3.0 { 3u64 } else { (b + 0.5).to_u64() }
+    let packed: u64 = (std.num.min<u64>(rr, 255u64) << 16) | (std.num.min<u64>(gg, 255u64) << 8) | std.num.min<u64>(bb, 255u64)
+    packed.to_u32()
+}
+
+/// 弹窗打开时压暗底层页面。
+pub fn palette_dim(c: Colors) -> Colors {
+    Colors {
+        base: darken_hex(c.base, 0.42),
+        surface: darken_hex(c.surface, 0.42),
+        surface2: darken_hex(c.surface2, 0.42),
+        modal: c.modal,
+        modal_alt: c.modal_alt,
+        border: darken_hex(c.border, 0.42),
+        border_hot: darken_hex(c.border_hot, 0.42),
+        text: darken_hex(c.text, 0.42),
+        strong: darken_hex(c.strong, 0.42),
+        muted: darken_hex(c.muted, 0.42),
+        dim: darken_hex(c.dim, 0.42),
+        accent: darken_hex(c.accent, 0.42),
+        accent_soft: darken_hex(c.accent_soft, 0.42),
+        amber: darken_hex(c.amber, 0.42),
+        green: darken_hex(c.green, 0.42),
+        red: darken_hex(c.red, 0.42),
+        magenta: darken_hex(c.magenta, 0.42),
+        selection: darken_hex(c.selection, 0.42),
+        selection_soft: darken_hex(c.selection_soft, 0.42),
+        shadow: c.shadow,
+        checker_a: darken_hex(c.checker_a, 0.42),
+        checker_b: darken_hex(c.checker_b, 0.42),
+    }
+}
+
+/// 生成终端样式。
+pub fn cell_style(fg24: u32, bg24: u32) -> terminal.Style {
+    terminal.Style { fg: terminal.hex_color(fg24), bg: terminal.hex_color(bg24), attr: terminal.ATTR_NONE }
+}
+
+/// 生成带属性的终端样式。
+pub fn cell_style_a(fg24: u32, bg24: u32, attr: terminal.Attr) -> terminal.Style {
+    terminal.Style { fg: terminal.hex_color(fg24), bg: terminal.hex_color(bg24), attr }
+}
+
+/// 生成加粗终端样式。
+pub fn cell_bold(fg24: u32, bg24: u32) -> terminal.Style {
+    cell_style_a(fg24, bg24, terminal.ATTR_BOLD)
+}
+
+/// 合并两个属性位集。
+pub fn attr_plus(a: terminal.Attr, b: terminal.Attr) -> terminal.Attr {
+    terminal.Attr { bits: a.bits | b.bits }
+}
+
+/// 对调色板逐项应用比例。
+pub fn palette_scale(c: Colors, f: f64) -> Colors {
+    Colors {
+        base: darken_hex(c.base, f),
+        surface: darken_hex(c.surface, f),
+        surface2: darken_hex(c.surface2, f),
+        modal: darken_hex(c.modal, f),
+        modal_alt: darken_hex(c.modal_alt, f),
+        border: darken_hex(c.border, f),
+        border_hot: darken_hex(c.border_hot, f),
+        text: darken_hex(c.text, f),
+        strong: darken_hex(c.strong, f),
+        muted: darken_hex(c.muted, f),
+        dim: darken_hex(c.dim, f),
+        accent: darken_hex(c.accent, f),
+        accent_soft: darken_hex(c.accent_soft, f),
+        amber: darken_hex(c.amber, f),
+        green: darken_hex(c.green, f),
+        red: darken_hex(c.red, f),
+        magenta: darken_hex(c.magenta, f),
+        selection: darken_hex(c.selection, f),
+        selection_soft: darken_hex(c.selection_soft, f),
+        shadow: darken_hex(c.shadow, f),
+        checker_a: darken_hex(c.checker_a, f),
+        checker_b: darken_hex(c.checker_b, f),
+    }
+}
+
+/// 将十六进制颜色拆成 `(r, g, b)`。
+pub fn hex_rgb(v: u32) -> (u8, u8, u8) {
+    (((v >> 16) & 0xff).to_u8(), ((v >> 8) & 0xff).to_u8(), (v & 0xff).to_u8())
+}
+
+/// 命令行输出用的前景色与样式前缀；`plain` 为真时返回空串。
+pub fn cli_sgr(plain: bool, rgb24: u32, bold: bool, dim: bool) -> str {
+    if plain { return "" }
+    let (r, g, b) = hex_rgb(rgb24)
+    let attrs = ""
+    if bold { attrs.push("1") }
+    if dim { if !attrs.is_empty() { attrs.push(";") }; attrs.push("2") }
+    if !attrs.is_empty() { attrs.push(";") }
+    "\u{1b}[${attrs}38;2;$r;$g;${b}m"
+}
+
+/// 命令行输出着色：`plain` 为真时原样返回。
+pub fn cli_paint(plain: bool, rgb24: u32, bold: bool, dim: bool, text: str) -> str {
+    if plain { return text.clone() }
+    "${cli_sgr(plain, rgb24, bold, dim)}$text\u{1b}[0m"
+}
+
+/// 命令行输出复位序列。
+pub fn cli_reset(plain: bool) -> str {
+    if plain { "" } else { "\u{1b}[0m" }
+}

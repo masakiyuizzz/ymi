@@ -1,0 +1,161 @@
+/// 通用文本、路径与体积格式化工具。
+namespace ymi_blood
+
+/// 以 Unicode 宽度计算显示列数。
+pub fn text_cols(s: str) -> u64 {
+    ui.tokens.str_width_with(s, ui.tokens.WidthMethod.Unicode)
+}
+
+/// 截断到指定列宽，右侧补省略号。
+pub fn fit_cols(s: str, w: u64) -> str {
+    if w == 0 { return "" }
+    ui.tokens.fit_with(s, w, ui.tokens.Cut.Right, ui.tokens.WidthMethod.Unicode)
+}
+
+/// 截断到指定列宽，从中间省略。
+pub fn fit_cols_mid(s: str, w: u64) -> str {
+    if w == 0 { return "" }
+    ui.tokens.fit_with(s, w, ui.tokens.Cut.Middle, ui.tokens.WidthMethod.Unicode)
+}
+
+/// ASCII 小写化（保留非 ASCII 字节原样）。
+pub fn ascii_lower(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c >= 'A' && c <= 'Z' { out.push_scalar(c + 32u32) } else { out.push_scalar(c) }
+    }
+    out
+}
+
+/// 大小写不敏感的 ASCII 子串匹配。
+pub fn contains_fold(haystack: str, needle: str) -> bool {
+    if needle.is_empty() { return true }
+    let h = ascii_lower(haystack)
+    let n = ascii_lower(needle)
+    h.contains(n)
+}
+
+/// 路径最后一段的文件名或目录名。
+pub fn base_name(path: str) -> str {
+    let end = path.len()
+    while end > 1u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }
+    let start = end
+    while start > 0u64 && path.byte(start - 1u64) != '/' { start -= 1u64 }
+    path[start..end]
+}
+
+/// 父目录；已是根目录时返回空串。
+pub fn parent_dir(path: str) -> str {
+    let end = path.len()
+    while end > 1u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }
+    let start = end
+    while start > 0u64 && path.byte(start - 1u64) != '/' { start -= 1u64 }
+    if start == 0u64 { return "" }
+    let cut = start - 1u64
+    while cut > 0u64 && path.byte(cut - 1u64) == '/' { cut -= 1u64 }
+    if cut == 0u64 { return "/" }
+    path[0..cut]
+}
+
+/// 拼接目录与条目名。
+pub fn join_path(dir: str, name: str) -> str {
+    if dir.is_empty() { return name.clone() }
+    if dir == "/" { return "/$name" }
+    if dir.byte(dir.len() - 1u64) == '/' { return "$dir$name" }
+    "$dir/$name"
+}
+
+/// 扩展名（小写、不含点）；无扩展名时返回空串。
+pub fn extension_of(name: str) -> str {
+    let start = 0u64
+    let i = 0u64
+    let dot = 0u64
+    while i < name.len() {
+        let b = name.byte(i)
+        if b == '/' { start = i + 1u64; dot = 0u64 }
+        else if b == '.' && i > start { dot = i }
+        i += 1u64
+    }
+    if dot == 0u64 { return "" }
+    ascii_lower(name[dot + 1u64..name.len()])
+}
+
+/// 是否为内置图像解码器支持的扩展名。
+pub fn is_image_name(name: str) -> bool {
+    let e = extension_of(name)
+    e == "png" || e == "jpg" || e == "jpeg" || e == "gif" || e == "webp" || e == "bmp" || e == "qoi" || e == "ppm"
+}
+
+/// 尝试把开头的 `~` 展开为 HOME。
+pub fn expand_home(path: str) -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() { return path.clone() }
+    if path == "~" { return home }
+    if path.starts_with("~/") { return "$home${path[1..path.len()]}" }
+    path.clone()
+}
+
+/// 把主目录前缀压缩成 `~`。
+pub fn home_short(path: str, home: str) -> str {
+    if home.is_empty() { return path.clone() }
+    if path == home { return "~" }
+    if path.starts_with(home) && path.len() > home.len() && path.byte(home.len()) == '/' {
+        return "~${path[home.len()..path.len()]}"
+    }
+    path.clone()
+}
+
+/// 人类可读体积，例如 `1.2 MB`。
+pub fn human_size(bytes: u64) -> str {
+    if bytes < 1024u64 { return "$bytes B" }
+    let kb = bytes.to_f64() / 1024.0
+    if bytes < 1024u64 * 1024u64 { return "${std.text.fmt_f64_fixed(kb, 1)} KB" }
+    let mb = kb / 1024.0
+    if bytes < 1024u64 * 1024u64 * 1024u64 { return "${std.text.fmt_f64_fixed(mb, 1)} MB" }
+    let gb = mb / 1024.0
+    "${std.text.fmt_f64_fixed(gb, 2)} GB"
+}
+
+/// 缩放倍数转百分比文本。
+pub fn zoom_text(zoom: f64) -> str {
+    let pct = (zoom * 100.0 + 0.5).to_u64()
+    "$pct%"
+}
+
+/// 文件格式标签（PNG、JPG 等）。
+pub fn format_badge(ext: str) -> str {
+    let e = ascii_lower(ext)
+    if e == "jpeg" { return "JPG" }
+    if e == "jpg" { return "JPG" }
+    if e == "png" { return "PNG" }
+    if e == "gif" { return "GIF" }
+    if e == "webp" { return "WEBP" }
+    if e == "bmp" { return "BMP" }
+    if e == "qoi" { return "QOI" }
+    if e == "ppm" { return "PPM" }
+    if e.is_empty() { return "FILE" }
+    // 非图像扩展名：ASCII 大写后截断为 4 列。
+    let out = ""
+    for c in e.chars() {
+        if out.len() >= 4u64 { break }
+        if c >= 'a' && c <= 'z' { out.push_scalar(c - 32u32) } else if c < 128u32 { out.push_scalar(c) } else { out.push_scalar('?') }
+    }
+    out
+}
+
+/// 用空格补齐到固定列宽（按显示宽度，超出则截断）。
+pub fn pad_cols(s: str, w: u64, align_right: bool) -> str {
+    let cw = text_cols(s)
+    if cw >= w { return fit_cols(s, w) }
+    let pad = w - cw
+    if align_right {
+        let out = ""
+        for _ in 0..pad { out.push(" ") }
+        out.push(s)
+        out
+    } else {
+        let out = s.clone()
+        for _ in 0..pad { out.push(" ") }
+        out
+    }
+}
