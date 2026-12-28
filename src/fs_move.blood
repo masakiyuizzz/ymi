@@ -1,0 +1,82 @@
+/// 路径与整目录迁移辅助。
+namespace ymi_blood
+
+/// 路径是否存在（不跟随符号链接）。
+pub fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { let _ = std.sys.Fs.lstat(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// 静默删除文件；不存在或失败时返回 false。
+pub fn remove_file_quiet(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// 读取位置引导文件中的目录路径；缺失或为空时返回 None。
+pub fn read_pointer_dir(path: str) -> Option<str> needs { std.sys.Fs } {
+    let raw_opt: Option<str> = try { Option.Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+    }
+    if raw_opt is .Some(raw) {
+        let text = raw.trim()
+        if !text.is_empty() { return .Some(std.path.normalize(text)) }
+    }
+    .None
+}
+
+/// `path` 是否等于 `base` 或位于 `base` 之内（按规范路径判断）。
+pub fn path_within(path: str, base: str) -> bool {
+    let p = std.path.normalize(path)
+    let b = std.path.normalize(base)
+    if p == b { return true }
+    if p.len() <= b.len() || !p.starts_with(b) { return false }
+    let sep = p.byte(b.len())
+    sep == '/' || sep == '\\'
+}
+
+fn copy_tree(src: str, dst: str) -> bool needs { std.sys.Fs } {
+    let is_dir = try { std.sys.Fs.lstat(src)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+    if is_dir {
+        let created = try { std.sys.Fs.make_dir_all(dst)?; true } catch { std.sys.IoError { .. } => false }
+        if !created { return false }
+        let listed = try { std.sys.Fs.list(src)? } catch { std.sys.IoError { .. } => return false }
+        for ent in listed {
+            let name = ent.name.clone()
+            if !copy_tree(join_path(src, name), join_path(dst, name)) { return false }
+        }
+        return true
+    }
+    let is_file = try { std.sys.Fs.lstat(src)?.kind is .File } catch { std.sys.IoError { .. } => false }
+    if is_file {
+        let data = try { std.sys.Fs.read(src)? } catch { std.sys.IoError { .. } => return false }
+        let parent = parent_dir(dst)
+        let made = try { if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }; true } catch { std.sys.IoError { .. } => false }
+        if !made { return false }
+        return try { std.sys.Fs.write_atomic(dst, data.view_of())?; true } catch { std.sys.IoError { .. } => false }
+    }
+    // 符号链接等特殊条目：保留链接目标后重建。
+    let target = try { std.sys.Fs.read_link(src)? } catch { std.sys.IoError { .. } => return false }
+    try { std.sys.Fs.symlink(target, dst)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// 将整个目录移动到新路径（保留目录内全部文件与子目录）。目标已存在时拒绝覆盖。
+/// 同文件系统使用 rename；跨文件系统时递归复制后删除源目录。
+pub fn move_directory(src: str, dst: str) -> bool needs { std.sys.Fs } {
+    let s = std.path.normalize(src)
+    let d = std.path.normalize(dst)
+    if s == d { return true }
+    let is_dir = try { std.sys.Fs.lstat(s)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+    if !is_dir { return false }
+    if path_exists(d) { return false }
+    let parent = parent_dir(d)
+    let parent_ok = try { if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }; true } catch { std.sys.IoError { .. } => false }
+    if !parent_ok { return false }
+    let renamed = try { std.sys.Fs.rename(s, d)?; true } catch { std.sys.IoError { .. } => false }
+    if renamed { return true }
+    if !copy_tree(s, d) {
+        let _ = try { std.sys.Fs.remove_tree(d)?; true } catch { std.sys.IoError { .. } => false }
+        return false
+    }
+    let _ = try { std.sys.Fs.remove_tree(s)?; true } catch { std.sys.IoError { .. } => false }
+    true
+}

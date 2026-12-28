@@ -101,52 +101,58 @@ pub fn migrate_legacy_config(home: str) -> bool needs { std.sys.Fs } {
     false
 }
 
-/// 解析当前生效的配置文件路径：迁移旧文件，并支持 `.config_dir` 指向自定义目录。
+/// 解析当前生效的配置文件路径：迁移旧文件，并读取新/旧位置引导文件。
 pub fn resolve_config_file(home: str) -> str needs { std.sys.Fs } {
     let default_dir = default_config_dir(home)
     if path_is_file(default_dir) { let _ = migrate_legacy_config(home) }
     if path_is_file(default_dir) { return default_dir }
-    let pointer = config_pointer_path(home)
-    let raw_opt: Option<str> = try { Option.Some(std.sys.Fs.read_text(pointer)?) } catch {
-        std.sys.IoError { .. } => Option.None,
-        std.Malformed { .. } => Option.None,
-    }
-    if raw_opt is .Some(raw) {
-        let custom = raw.trim()
-        if !custom.is_empty() { return join_path(custom, CONFIG_FILE_NAME) }
-    }
+    let current_opt = read_pointer_dir(config_pointer_path(home))
+    if current_opt is .Some(dir) { return join_path(dir, CONFIG_FILE_NAME) }
+    let legacy_opt = read_pointer_dir(legacy_config_pointer_path(home))
+    if legacy_opt is .Some(dir) { return join_path(dir, CONFIG_FILE_NAME) }
     config_file_path(home)
 }
 
-/// 把当前配置迁移到指定目录；目标已有其他 `config.toml` 时拒绝覆盖。
-pub fn migrate_config_dir(home: str, current_path: str, target_dir: str, cfg: Config) -> Option<str> needs { std.sys.Fs } {
-    let target = std.path.normalize(target_dir)
-    let cur = std.path.normalize(current_path)
-    let target_file = join_path(target, CONFIG_FILE_NAME)
-    if target_file == cur { return .Some(target_file) }
-    if path_is_file(target_file) { return .None }
-    if !save_config(target_file, cfg) { return .None }
-    let default_dir = std.path.normalize(default_config_dir(home))
-    let pointer = join_path(default_dir, CONFIG_POINTER_NAME)
-    let target_is_default = target == default_dir
-    let pointer_ok = try {
-        if target_is_default {
-            let _ = try { std.sys.Fs.remove(pointer)?; true } catch { std.sys.IoError { .. } => false }
-            true
-        } else {
-            std.sys.Fs.make_dir_all(default_dir)?
-            std.sys.Fs.write_atomic(pointer, std.bytes.of_str(target))?
-            true
+/// 把整个当前配置目录（含 config.toml 等全部内容）移动到 `target_parent/ymi/`。
+/// 目标 `ymi/` 已存在、位于当前目录内部或引导文件写入失败时拒绝并回滚。
+pub fn migrate_config_dir(home: str, current_path: str, target_parent: str, cfg: Config) -> Option<str> needs { std.sys.Fs } {
+    let cur_dir = std.path.normalize(parent_dir(current_path))
+    let target_dir = std.path.normalize(join_path(std.path.normalize(target_parent), CONFIG_DIR_NAME))
+    if target_dir == cur_dir { return .Some(join_path(cur_dir, CONFIG_FILE_NAME)) }
+    if path_within(target_dir, cur_dir) { return .None }
+    if path_exists(target_dir) { return .None }
+    let cur_is_dir = try { std.sys.Fs.lstat(cur_dir)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+    if cur_is_dir {
+        let cur_file = join_path(cur_dir, CONFIG_FILE_NAME)
+        if !path_is_file(cur_file) {
+            if !save_config(cur_file, cfg) { return .None }
         }
-    } catch {
-        std.sys.IoError { .. } => false,
+    } else {
+        if path_exists(cur_dir) { return .None }
+        if !save_config(join_path(cur_dir, CONFIG_FILE_NAME), cfg) { return .None }
+    }
+    if !move_directory(cur_dir, target_dir) { return .None }
+    let pointer = config_pointer_path(home)
+    let default_dir = std.path.normalize(default_config_dir(home))
+    let pointer_ok = if target_dir == default_dir {
+        remove_file_quiet(pointer)
+        true
+    } else {
+        try {
+            std.sys.Fs.make_dir_all(parent_dir(pointer))?
+            std.sys.Fs.write_atomic(pointer, std.bytes.of_str(target_dir))?
+            true
+        } catch { std.sys.IoError { .. } => false }
     }
     if !pointer_ok {
-        let _ = try { std.sys.Fs.remove(target_file)?; true } catch { std.sys.IoError { .. } => false }
+        let _ = move_directory(target_dir, cur_dir)
         return .None
     }
-    let _ = try { std.sys.Fs.remove(cur)?; true } catch { std.sys.IoError { .. } => false }
-    .Some(target_file)
+    // 清理旧版目录内引导文件，避免随目录迁移留下过时信息。
+    remove_file_quiet(join_path(target_dir, LEGACY_CONFIG_POINTER_NAME))
+    let legacy_default = join_path(default_dir, LEGACY_CONFIG_POINTER_NAME)
+    if legacy_default != join_path(target_dir, LEGACY_CONFIG_POINTER_NAME) { remove_file_quiet(legacy_default) }
+    .Some(join_path(target_dir, CONFIG_FILE_NAME))
 }
 
 /// 在预设数组中循环切换；当前值不在预设中时按方向落到首/尾项。

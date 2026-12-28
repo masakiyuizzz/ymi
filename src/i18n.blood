@@ -50,8 +50,8 @@ pub fn load_error_text(lang: Lang, code: str) -> str {
 /// 选图目录打开失败的提示。
 pub fn picker_message_text(lang: Lang, code: u8) -> str {
     if code == 1u8 { return tr(lang, "无法打开该目录", "Cannot open this directory") }
-    if code == 2u8 { return tr(lang, "目标目录已有 config.toml 或不可写，未迁移", "Target already has config.toml or is not writable; not migrated") }
-    if code == 3u8 { return tr(lang, "无法迁移缓存或目标目录不可写", "Cannot migrate cache or target directory is not writable") }
+    if code == 2u8 { return tr(lang, "目标位置已有 ymi 目录或不可写，配置未迁移", "Target already has ymi/ or is not writable; config not migrated") }
+    if code == 3u8 { return tr(lang, "目标位置已有 ymi 目录或不可写，缓存未迁移", "Target already has ymi/ or is not writable; cache not migrated") }
     ""
 }
 
@@ -72,7 +72,8 @@ pub fn protocol_badge_lang(lang: Lang, p: Protocol) -> str {
 /// 配置目录名称与文件名。
 pub const CONFIG_DIR_NAME: str = "ymi"
 pub const CONFIG_FILE_NAME: str = "config.toml"
-pub const CONFIG_POINTER_NAME: str = ".config_dir"
+pub const CONFIG_POINTER_NAME: str = "ymi.path"
+pub const LEGACY_CONFIG_POINTER_NAME: str = ".config_dir"
 
 /// 默认配置目录：`~/.config/ym/ymi/`（兼容旧版同路径文件，启动时迁移为目录）。
 pub fn default_config_dir(home: str) -> str {
@@ -84,9 +85,14 @@ pub fn config_file_path(home: str) -> str {
     join_path(default_config_dir(home), CONFIG_FILE_NAME)
 }
 
-/// 自定义配置目录的引导文件：`~/.config/ym/ymi/.config_dir`。
+/// 自定义配置目录的引导文件（位于默认目录旁，不随 ymi/ 目录移动）：`~/.config/ym/ymi.path`。
 pub fn config_pointer_path(home: str) -> str {
-    join_path(default_config_dir(home), CONFIG_POINTER_NAME)
+    join_path(parent_dir(default_config_dir(home)), CONFIG_POINTER_NAME)
+}
+
+/// 旧版位于默认目录内的引导文件：`~/.config/ym/ymi/.config_dir`（向后兼容读取）。
+pub fn legacy_config_pointer_path(home: str) -> str {
+    join_path(default_config_dir(home), LEGACY_CONFIG_POINTER_NAME)
 }
 
 /// 缓存目录：`~/Pictures/ymi`。

@@ -422,7 +422,7 @@ fn draw_hints_config_dir(app: App, mut g: terminal.Grid, c: Colors) {
     let mut_x = x0
     mut_x = hint_item(mut g, mut_x, y, max_x, c, "↑↓", tr(app.lang, "选择", "Select"), mut_x == x0)
     mut_x = hint_item(mut g, mut_x, y, max_x, c, "Enter", tr(app.lang, "进入", "Open"), mut_x == x0)
-    mut_x = hint_item(mut g, mut_x, y, max_x, c, "Space", tr(app.lang, "选定此路径", "Use this path"), mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "Space", tr(app.lang, "迁移 ymi/ 到此处", "Move ymi/ here"), mut_x == x0)
     mut_x = hint_item(mut g, mut_x, y, max_x, c, tr(app.lang, "输入", "Type"), tr(app.lang, "筛选", "Filter"), mut_x == x0)
     let _ = hint_item(mut g, mut_x, y, max_x, c, "Esc", tr(app.lang, "取消", "Cancel"), mut_x == x0)
 }
@@ -615,7 +615,7 @@ fn draw_preview_pane(app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Are
     if w == 0u64 || h == 0u64 { return }
     let cur_opt = picker_current_index(app.picker)
     if cur_opt is .None {
-        let msg = if app.picker_config_mode || app.picker_cache_mode { tr(app.lang, "按 Space 选定此路径", "Press Space to use this path") } else { tr(app.lang, "未选择条目", "No item selected") }
+        let msg = if app.picker_config_mode || app.picker_cache_mode { tr(app.lang, "按 Space 将 ymi/ 迁移到此目录", "Press Space to move ymi/ here") } else { tr(app.lang, "未选择条目", "No item selected") }
         put_centered(mut g, x0, w, y0 + h / 2u64, msg, cell_style(c.dim, c.modal))
         return
     }
@@ -695,9 +695,9 @@ fn draw_picker_modal(mut app: App, mut g: terminal.Grid, c: Colors, use_ascii: b
     terminal.draw_box(mut g, m, terminal.Border.Rounded, cell_style(c.border_hot, c.modal))
     let top_limit = m.x.to_u64() + m.w.to_u64() - 3u64
     let title = if app.picker_config_mode {
-        tr(app.lang, " ◆ 选择配置目录 ", " ◆ Choose config dir ")
+        tr(app.lang, " ◆ 选择配置目录位置 ", " ◆ Config location (move ymi/) ")
     } else if app.picker_cache_mode {
-        tr(app.lang, " ◆ 选择缓存目录 ", " ◆ Choose cache dir ")
+        tr(app.lang, " ◆ 选择缓存目录位置 ", " ◆ Cache location (move ymi/) ")
     } else {
         tr(app.lang, " ◆ 选择图片 ", " ◆ Select image ")
     }
@@ -916,9 +916,9 @@ fn draw_settings_modal(app: App, mut g: terminal.Grid, c: Colors) {
     let note_y = info_y + 3u64
     if note_y < y_end {
         let adjust = if app.settings_sel == 4u64 {
-            tr(app.lang, "Enter 选择配置目录（yazi 弹窗 · 进入目标后 Space 确认）", "Enter choose config dir (yazi picker · Space confirms inside)")
+            tr(app.lang, "Enter 选择目标父目录，整体移动 ymi/ 配置目录（Space 确认）", "Enter choose destination parent; moves whole ymi/ config dir (Space confirms)")
         } else if app.settings_sel == 5u64 {
-            tr(app.lang, "Enter 选择缓存目录（yazi 弹窗 · 进入目标后 Space 确认）", "Enter choose cache dir (yazi picker · Space confirms inside)")
+            tr(app.lang, "Enter 选择目标父目录，整体移动 ymi/ 缓存目录（Space 确认）", "Enter choose destination parent; moves whole ymi/ cache dir (Space confirms)")
         } else {
             tr(app.lang, "← → / Enter 切换当前项 · 修改立即保存", "← → / Enter change value · changes save immediately")
         }
@@ -937,7 +937,7 @@ fn draw_settings_modal(app: App, mut g: terminal.Grid, c: Colors) {
         let msg = if app.settings_migrated_kind == 2u8 {
             tr(app.lang, "缓存目录已迁移到 $short", "Cache dir migrated to $short")
         } else {
-            tr(app.lang, "配置已迁移到 $short", "Config migrated to $short")
+            tr(app.lang, "配置目录已迁移到 $short", "Config dir migrated to $short")
         }
         let _ = put_at(mut g, x0, note_y + 2u64, max_x, fit_cols(msg, max_x - x0), cell_bold(c.green, c.modal))
     }

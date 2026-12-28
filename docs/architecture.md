@@ -12,7 +12,8 @@
 | `src/cli_output.blood` | 中英错误/提示、`-v`/`--version` 卡片、双语帮助文本 |
 | `src/i18n.blood` | `Lang` 枚举、语言解析与选择、加载/选图错误文本、协议徽标、配置目录/文件名/引导文件与缓存默认路径、时长文本 |
 | `src/config.blood` | `Config` 结构、TOML 子集解析/原子保存、旧单文件自动迁移、自定义配置目录记忆与迁移（含覆盖保护）、设置预设与循环切换 |
-| `src/cache.blood` | `.ymc` RGBA 缓存读写、缓存键、带缓存渲染、体积上限/过期清理、自动清理 marker、自定义缓存目录解析/迁移（`.cache_dir`） |
+| `src/cache.blood` | `.ymc` RGBA 缓存读写、缓存键、带缓存渲染、体积上限/过期清理、自动清理 marker、自定义缓存目录解析/整目录迁移（`ymi.path`） |
+| `src/fs_move.blood` | 整目录移动（同文件系统 rename、跨文件系统递归复制后删除）、路径存在/包含判断、位置引导文件读取与静默清理 |
 | `src/text_util.blood` | 宿主路径拆分/拼接、`home_dir` 与 `~` 展开、显示宽度截断、扩展名、体积、大小写与工具函数 |
 | `src/theme.blood` | 24 位调色板、压暗、终端单元格样式与 CLI ANSI 着色 |
 | `src/image_ops.blood` | `ViewTransform`；旋转包围盒、适应比例、像素坐标系平移约束、双线性重采样、`render_pixels_hq` 超采样/盒式降采样、棋盘格/透明合成 |
@@ -32,8 +33,8 @@
 - **原生像素目标**：覆盖层与流式 Kitty/iTerm2/Sixel 先按终端单元格像素尺寸取 `avail.w×cell_w × avail.h×cell_h` 作为输出尺寸，再仅以 4,000,000/2,000,000/8,000,000/2,000,000 像素作为防止异常大终端耗尽内存的安全上限；常规 100×30、120×36 终端（10×20 近似单元格）都是逐像素 1:1 渲染。
 - **TUI 渲染**：`terminal.Screen` 保存双缓冲网格与差异编码器；每帧重绘到 `u.grid`，由 `u.present(rev)` 输出变化单元格，`Host.show` 负责模式、同步输出与写入；覆盖层字节随后直接 `Host.write`。Kitty 主预览区域的单元格用 `terminal.default_style()` 清成透明默认背景，使低于所有非默认背景的底层图层可透出，而弹窗单元格用不透明底色自然遮挡。
 - **双缓冲覆盖层与防屏闪**：`overlay_key` 仅在图片加载、变换、终端尺寸/协议变化时递增；打开/关闭选图、帮助或设置弹窗不再改变主图层键，因此不会重传主图。`picker_overlay_key` 在弹窗选中项、筛选、目录及弹窗切换时递增。Kitty 每层维护当前激活编号：更新时向备用编号（主图 `42001↔42011`，预览 `42003↔42013`）完整发送新图层，随后才删除旧编号；切换为无预览项时直接删除当前预览层。退出前按激活编号清理。
-- **配置与迁移**：`Config` 字段为 `lang`、`cache_ttl_secs`、`cache_max_bytes`、`cache_cleanup_secs`，以 TOML 子集保存。`resolve_config_file` 先检查默认路径是否为旧版单文件（`path_is_file`），是则读取、删除、创建目录并写入 `config.toml`，失败时恢复旧文件；随后读取默认目录下的 `.config_dir` 引导文件决定当前配置目录。`migrate_config_dir` 先检查目标 `config.toml` 是否已被其他配置占用，保存新文件并原子写入/删除引导文件，任一步失败则回滚新文件。
-- **缓存目录与迁移**：`resolve_cache_dir` 读取默认缓存目录 `~/Pictures/ymi` 下的 `.cache_dir` 引导文件，未设置时返回默认目录。`migrate_cache_dir` 将当前缓存目录的 `*.ymc` 移动到目标目录（跨文件系统时退回读取+原子写入+删除）、更新或删除引导文件，并只删除旧 `.last_cleanup` marker；目录内的其他文件不会被移动或删除。`stream.run_stream`、TUI 主循环、覆盖层同步、设置统计与清理均使用解析后的缓存目录。
+- **配置目录与整目录迁移**：`Config` 字段为 `lang`、`cache_ttl_secs`、`cache_max_bytes`、`cache_cleanup_secs`，以 TOML 子集保存。`resolve_config_file` 先检查默认路径是否为旧版单文件（`path_is_file`），是则读取、删除、创建目录并写入 `config.toml`，失败时恢复旧文件；随后依次读取目录外的 `~/.config/ym/ymi.path` 与旧的目录内 `.config_dir` 引导文件决定当前配置目录。`migrate_config_dir` 把整个当前配置 `ymi/` 目录移动到 `<目标父目录>/ymi/`（先确认目标不存在且不在源目录内部），更新/删除 `ymi.path` 并清理旧引导文件；任一步失败则回滚目录。
+- **缓存目录与整目录迁移**：`resolve_cache_dir` 依次读取 `~/Pictures/ymi.path` 与旧的 `~/Pictures/ymi/.cache_dir`，未设置时返回默认缓存目录。`migrate_cache_dir` 同样把整个缓存 `ymi/` 目录（含 `.ymc`、`.last_cleanup` 与其他内容）移动到 `<目标父目录>/ymi/`，更新/删除 `ymi.path` 并清理旧引导文件；失败时回滚目录。`stream.run_stream`、TUI 主循环、覆盖层同步、设置统计与清理均使用解析后的缓存目录。
 - **目录选择弹窗**：配置目录和缓存目录共用同一个 yazi 三栏目录弹窗和 `only_dirs` 过滤模式，由 `picker_config_mode` / `picker_cache_mode` 区分确认行为与标题。设置选择目录时临时交换 `picker` 与 `saved_picker` 状态，取消/完成后恢复原选图弹窗状态；`Space` 确认路径栏当前目录并触发对应迁移。
 - **双语与缓存**：`tr(lang, zh, en)` 在各界面/CLI 调用点选择双语文本。`cache_file_for` 汇总源图身份与渲染参数生成 SHA-256 文件名；`render_cached` 先尝试读取 `YMIC`+宽高+RGBA8 缓存，命中则刷新 mtime，否则调用 `render_pixels_hq` 并原子写回。`cache_store_rgba` 写入后立即按大小上限淘汰最旧文件；`cache_auto_clean` 用 `.last_cleanup` marker 控制周期清理。
 - **跨平台路径**：`text_util.blood` 使用 `std.path` 的宿主规则处理文件名、父目录、拼接、扩展名与绝对路径；`home_dir()` 依次读取 `HOME`、`USERPROFILE`、`HOMEDRIVE+HOMEPATH`；`absolute_path` 使用 `std.path.is_abs`/`join`/`normalize`。

@@ -487,12 +487,15 @@ priv fn app_open_dir_picker(mut app: App, dir: str, config_mode: bool, cache_mod
 
 fn app_open_config_dir_picker(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
     let cur_dir = parent_dir(app.cfg_path)
-    let dir = if cur_dir.is_empty() { app.home.clone() } else { cur_dir }
+    let parent = parent_dir(cur_dir)
+    let dir = if parent.is_empty() { app.home.clone() } else { parent }
     app_open_dir_picker(mut app, dir, true, false)
 }
 
 fn app_open_cache_dir_picker(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
-    let dir = if app.cache_dir.is_empty() { cache_dir_path(app.home) } else { app.cache_dir.clone() }
+    let cur_dir = if app.cache_dir.is_empty() { cache_dir_path(app.home) } else { app.cache_dir.clone() }
+    let parent = parent_dir(cur_dir)
+    let dir = if parent.is_empty() { app.home.clone() } else { parent }
     app_open_dir_picker(mut app, dir, false, true)
 }
 
@@ -504,20 +507,11 @@ fn app_close_dir_picker(mut app: App) {
     app.picker_overlay_key += 1u64
 }
 
-fn app_apply_config_migration(mut app: App, target_dir: str) needs { std.sys.Fs } {
-    let target = std.path.normalize(target_dir)
-    let cur = std.path.normalize(app.cfg_path)
-    let target_file = join_path(target, CONFIG_FILE_NAME)
-    if target_file == cur {
-        app.settings_migrated_to = target_file
-        app.settings_migrated_kind = 1u8
-        app_close_dir_picker(mut app)
-        return
-    }
-    let res = migrate_config_dir(app.home, app.cfg_path, target, app.cfg)
+fn app_apply_config_migration(mut app: App, target_parent: str) needs { std.sys.Fs } {
+    let res = migrate_config_dir(app.home, app.cfg_path, target_parent, app.cfg)
     if res is .Some(np) {
         app.cfg_path = np.clone()
-        app.settings_migrated_to = np
+        app.settings_migrated_to = parent_dir(app.cfg_path)
         app.settings_migrated_kind = 1u8
         app_close_dir_picker(mut app)
     } else {
@@ -526,18 +520,10 @@ fn app_apply_config_migration(mut app: App, target_dir: str) needs { std.sys.Fs 
     }
 }
 
-fn app_apply_cache_migration(mut app: App, target_dir: str) needs { std.sys.Fs } {
-    let target = std.path.normalize(target_dir)
-    let cur = std.path.normalize(app.cache_dir)
-    if target == cur {
-        app.settings_migrated_to = target
-        app.settings_migrated_kind = 2u8
-        app_close_dir_picker(mut app)
-        return
-    }
-    if migrate_cache_dir(app.home, cur, target) {
+fn app_apply_cache_migration(mut app: App, target_parent: str) needs { std.sys.Fs } {
+    if migrate_cache_dir(app.home, app.cache_dir, target_parent) {
         app.cache_dir = resolve_cache_dir(app.home)
-        app.settings_migrated_to = target
+        app.settings_migrated_to = app.cache_dir.clone()
         app.settings_migrated_kind = 2u8
         app.settings_show_cleared = false
         app.settings_save_failed = false

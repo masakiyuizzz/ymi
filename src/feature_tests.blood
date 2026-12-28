@@ -23,7 +23,9 @@ test "双语文本、配置工具与路径" {
     assert protocol_badge_lang(Lang.En, Protocol.C256) == "256"
     assert default_config_dir("/Users/me") == "/Users/me/.config/ym/ymi"
     assert config_file_path("/Users/me") == "/Users/me/.config/ym/ymi/config.toml"
+    assert config_pointer_path("/Users/me") == "/Users/me/.config/ym/ymi.path"
     assert cache_dir_path("/Users/me") == "/Users/me/Pictures/ymi"
+    assert cache_pointer_path("/Users/me") == "/Users/me/Pictures/ymi.path"
     assert span_text(Lang.En, 604800u64, "永久", "Never") == "7 d"
     assert span_text(Lang.Zh, 0u64, "永久", "Never") == "永久"
     assert span_text(Lang.En, 0u64, "关闭", "Off") == "Off"
@@ -81,39 +83,55 @@ test "配置目录迁移、位置记忆与覆盖保护" {
     provide { std.sys.SystemFs } {
         let base = "/tmp/ymi_blood_test_cfg_move"
         reset_test_dir(base)
+        let default_dir = default_config_dir(base)
         let default_file = config_file_path(base)
         let cfg = Config { lang: Lang.En, cache_ttl_secs: 3600u64, cache_max_bytes: 67108864u64, cache_cleanup_secs: 21600u64 }
         assert save_config(default_file, cfg)
-        let target = join_path(base, "custom_config")
-        try { std.sys.Fs.make_dir_all(target)? } catch { std.sys.IoError { .. } => assert false }
-        let moved = migrate_config_dir(base, default_file, target, cfg)
+        // ymi/ 是整体：目录中的其他文件与子目录也必须随迁移移动。
+        try { std.sys.write_text(join_path(default_dir, "keep.txt"), "keep-config")? } catch { std.sys.IoError { .. } => assert false }
+        try { std.sys.Fs.make_dir_all(join_path(default_dir, "extra"))? } catch { std.sys.IoError { .. } => assert false }
+        try { std.sys.write_text(join_path(join_path(default_dir, "extra"), "note.txt"), "nested")? } catch { std.sys.IoError { .. } => assert false }
+        let target_parent = join_path(base, "custom_parent")
+        try { std.sys.Fs.make_dir_all(target_parent)? } catch { std.sys.IoError { .. } => assert false }
+        try { std.sys.write_text(join_path(target_parent, "outside.txt"), "stay")? } catch { std.sys.IoError { .. } => assert false }
+        // 选择当前父目录为无操作。
+        let same = migrate_config_dir(base, default_file, parent_dir(default_dir), cfg)
+        assert same is .Some(_) && (same ?? "") == default_file && resolve_config_file(base) == default_file
+        let moved = migrate_config_dir(base, default_file, target_parent, cfg)
         assert moved is .Some(_)
         let new_file = moved ?? ""
-        assert new_file == join_path(target, CONFIG_FILE_NAME)
+        let new_dir = join_path(target_parent, CONFIG_DIR_NAME)
+        assert new_file == join_path(new_dir, CONFIG_FILE_NAME)
         assert resolve_config_file(base) == new_file
         let moved_cfg = load_config(new_file)
         assert moved_cfg.lang is .En && moved_cfg.cache_ttl_secs == 3600u64
         assert moved_cfg.cache_max_bytes == 67108864u64 && moved_cfg.cache_cleanup_secs == 21600u64
-        // 旧默认配置已被移走，默认目录只保留位置引导文件。
-        let old_gone = !(try { std.sys.Fs.exists(default_file)? } catch { std.sys.IoError { .. } => true })
-        assert old_gone
+        let keep_moved = try { std.sys.Fs.read_text(join_path(new_dir, "keep.txt"))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        let nested_moved = try { std.sys.Fs.read_text(join_path(join_path(new_dir, "extra"), "note.txt"))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        assert keep_moved == "keep-config" && nested_moved == "nested"
+        // 旧 ymi/ 目录整体消失，目标父目录中的其他文件保持不动。
+        let old_gone = !path_exists(default_dir)
+        let outside_ok = try { std.sys.Fs.exists(join_path(target_parent, "outside.txt"))? } catch { std.sys.IoError { .. } => false }
+        assert old_gone && outside_ok
         let pointer = try { std.sys.Fs.read_text(config_pointer_path(base))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
-        assert pointer.trim() == target
-        // 目标目录已有其他 config.toml 时拒绝覆盖（保护 ymp 等旧配置）。
-        let guarded = join_path(base, "guard")
-        try { std.sys.Fs.make_dir_all(guarded)? } catch { std.sys.IoError { .. } => assert false }
-        let guard_file = join_path(guarded, CONFIG_FILE_NAME)
+        assert pointer.trim() == new_dir
+        // 目标父目录已有 ymi/ 时拒绝覆盖（保护旧 ymp 等同名目录）。
+        let guard_parent = join_path(base, "guard_parent")
+        let guard_dir = join_path(guard_parent, CONFIG_DIR_NAME)
+        try { std.sys.Fs.make_dir_all(guard_dir)? } catch { std.sys.IoError { .. } => assert false }
+        let guard_file = join_path(guard_dir, CONFIG_FILE_NAME)
         try { std.sys.write_text(guard_file, "keep")? } catch { std.sys.IoError { .. } => assert false }
-        let refused = migrate_config_dir(base, new_file, guarded, cfg)
+        let refused = migrate_config_dir(base, new_file, guard_parent, cfg)
         assert refused is .None
         let guard_text = try { std.sys.Fs.read_text(guard_file)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
         assert guard_text == "keep" && resolve_config_file(base) == new_file
-        // 迁回默认目录时移除引导文件。
-        let back = migrate_config_dir(base, new_file, default_config_dir(base), cfg)
+        // 迁回默认父目录：恢复默认 ymi/ 目录并移除位置引导文件。
+        let back = migrate_config_dir(base, new_file, parent_dir(default_dir), cfg)
         assert back is .Some(_) && (back ?? "") == default_file
         assert resolve_config_file(base) == default_file
         let pointer_gone = !(try { std.sys.Fs.exists(config_pointer_path(base))? } catch { std.sys.IoError { .. } => true })
-        assert pointer_gone
+        let back_extra = try { std.sys.Fs.exists(join_path(default_dir, "keep.txt"))? } catch { std.sys.IoError { .. } => false }
+        assert pointer_gone && !path_exists(new_dir) && back_extra
         let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
     }
 }
@@ -169,6 +187,8 @@ test "设置中打开 yazi 目录弹窗并迁移配置" {
         assert app.settings_sel == 4u64
         settings_key(mut app, terminal.KEY_ENTER)
         assert app.modal is ModalKind.Picker && app.picker_config_mode && app.picker.only_dirs
+        // 目录弹窗打开在当前配置目录的父目录，选中它将成为目标父目录。
+        assert app.picker.cwd == parent_dir(parent_dir(app.cfg_path))
         // Esc 取消目录选择，回到设置。
         picker_key(mut app, terminal.KEY_ESCAPE, 0u8, 0u64)
         assert app.modal is ModalKind.Settings && !app.picker_config_mode
@@ -178,9 +198,11 @@ test "设置中打开 yazi 目录弹窗并迁移配置" {
         // Space 确认当前目录并迁移配置。
         picker_key(mut app, ' ', 0u8, 0u64)
         assert app.modal is ModalKind.Settings && !app.picker_config_mode
-        assert app.cfg_path == join_path(target, CONFIG_FILE_NAME)
-        assert app.settings_migrated_to == app.cfg_path
+        let target_dir = join_path(target, CONFIG_DIR_NAME)
+        assert app.cfg_path == join_path(target_dir, CONFIG_FILE_NAME)
+        assert app.settings_migrated_to == target_dir
         assert resolve_config_file(base) == app.cfg_path
+        assert !path_exists(default_config_dir(base)) && path_exists(target_dir)
         // 关闭设置后原选图弹窗状态仍然保留。
         app_settings_close(mut app)
         assert app.modal is ModalKind.Picker && app.picker.cwd == "/orig" && app.picker.filter == "keep"
@@ -196,28 +218,44 @@ test "缓存目录自定义位置、迁移与迁回默认" {
         let buf: Vec<u8> = [1u8, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]
         assert cache_store_rgba(join_path(default_dir, "one.ymc"), buf, 2u32, 2u32, 0u64)
         assert cache_store_rgba(join_path(default_dir, "two.ymc"), buf, 2u32, 2u32, 0u64)
-        try { std.sys.write_text(join_path(default_dir, "keep.txt"), "keep-default")? } catch { std.sys.IoError { .. } => assert false }
+        // 整个缓存 ymi/ 目录（不仅是 .ymc）都应随之移动。
+        try { std.sys.write_text(join_path(default_dir, "keep.txt"), "keep-cache-dir")? } catch { std.sys.IoError { .. } => assert false }
+        try { std.sys.Fs.make_dir_all(join_path(default_dir, "nested"))? } catch { std.sys.IoError { .. } => assert false }
+        try { std.sys.write_text(join_path(join_path(default_dir, "nested"), "extra.bin"), "abc")? } catch { std.sys.IoError { .. } => assert false }
         assert resolve_cache_dir(base) == default_dir
-        let target = join_path(base, "custom_cache")
-        try { std.sys.Fs.make_dir_all(target)? } catch { std.sys.IoError { .. } => assert false }
-        try { std.sys.write_text(join_path(target, "other.txt"), "keep-target")? } catch { std.sys.IoError { .. } => assert false }
-        assert migrate_cache_dir(base, default_dir, target)
-        assert resolve_cache_dir(base) == target
+        let pictures = parent_dir(default_dir)
+        try { std.sys.write_text(join_path(pictures, "sibling.txt"), "sibling")? } catch { std.sys.IoError { .. } => assert false }
+        let target_parent = join_path(base, "custom_parent")
+        try { std.sys.Fs.make_dir_all(target_parent)? } catch { std.sys.IoError { .. } => assert false }
+        try { std.sys.write_text(join_path(target_parent, "other.txt"), "keep-target-parent")? } catch { std.sys.IoError { .. } => assert false }
+        // 选择当前父目录为无操作。
+        assert migrate_cache_dir(base, default_dir, pictures) && resolve_cache_dir(base) == default_dir
+        assert migrate_cache_dir(base, default_dir, target_parent)
+        let target_dir = join_path(target_parent, CONFIG_DIR_NAME)
+        assert resolve_cache_dir(base) == target_dir
         let pointer = try { std.sys.Fs.read_text(cache_pointer_path(base))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
-        assert pointer.trim() == target
-        let st_default = cache_stats(default_dir)
-        let st_target = cache_stats(target)
-        let default_gone = !(try { std.sys.Fs.exists(join_path(default_dir, "one.ymc"))? } catch { std.sys.IoError { .. } => true })
-        assert st_default.0 == 0u64 && st_target.0 == 2u64 && st_target.1 == 64u64 && default_gone
-        let keep_default = try { std.sys.Fs.exists(join_path(default_dir, "keep.txt"))? } catch { std.sys.IoError { .. } => false }
-        let keep_target = try { std.sys.Fs.exists(join_path(target, "other.txt"))? } catch { std.sys.IoError { .. } => false }
-        assert keep_default && keep_target
-        // 迁回默认目录：删除引导文件，只移动 .ymc，保留自定义目录中的其他文件。
-        assert migrate_cache_dir(base, target, default_dir)
+        assert pointer.trim() == target_dir
+        let st_target = cache_stats(target_dir)
+        let old_dir_gone = !path_exists(default_dir)
+        let keep_moved = try { std.sys.Fs.read_text(join_path(target_dir, "keep.txt"))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        let nested_moved = try { std.sys.Fs.read_text(join_path(join_path(target_dir, "nested"), "extra.bin"))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        let sibling_ok = try { std.sys.Fs.read_text(join_path(pictures, "sibling.txt"))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        let other_ok = try { std.sys.Fs.read_text(join_path(target_parent, "other.txt"))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        assert st_target.0 == 2u64 && st_target.1 == 64u64 && old_dir_gone
+        assert keep_moved == "keep-cache-dir" && nested_moved == "abc" && sibling_ok == "sibling" && other_ok == "keep-target-parent"
+        // 目标父目录已有 ymi/ 时拒绝覆盖，当前缓存目录保持不变。
+        let guard_parent = join_path(base, "guard_parent")
+        let guard_dir = join_path(guard_parent, CONFIG_DIR_NAME)
+        try { std.sys.Fs.make_dir_all(guard_dir)? } catch { std.sys.IoError { .. } => assert false }
+        assert !migrate_cache_dir(base, target_dir, guard_parent)
+        assert path_exists(guard_dir) && resolve_cache_dir(base) == target_dir && path_exists(target_dir)
+        // 迁回默认父目录：恢复默认 ymi/ 并移除位置引导文件。
+        assert migrate_cache_dir(base, target_dir, pictures)
         assert resolve_cache_dir(base) == default_dir
         let ptr_gone = !(try { std.sys.Fs.exists(cache_pointer_path(base))? } catch { std.sys.IoError { .. } => true })
-        let other_still = try { std.sys.Fs.exists(join_path(target, "other.txt"))? } catch { std.sys.IoError { .. } => false }
-        assert ptr_gone && other_still && cache_stats(default_dir).0 == 2u64
+        let old_custom_gone = !path_exists(target_dir)
+        let extra_back = try { std.sys.Fs.exists(join_path(default_dir, "keep.txt"))? } catch { std.sys.IoError { .. } => false }
+        assert ptr_gone && old_custom_gone && extra_back && cache_stats(default_dir).0 == 2u64
         let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
     }
 }
@@ -237,13 +275,14 @@ test "设置中通过 yazi 目录弹窗迁移缓存目录" {
         assert app.settings_sel == 5u64
         settings_key(mut app, terminal.KEY_ENTER)
         assert app.modal is ModalKind.Picker && app.picker_cache_mode && !app.picker_config_mode
-        assert app.picker.only_dirs && app.picker.cwd == app.cache_dir
+        assert app.picker.only_dirs && app.picker.cwd == parent_dir(app.cache_dir)
         let _ = picker_load_dir(mut app.picker, target)
         picker_key(mut app, ' ', 0u8, 0u64)
         assert app.modal is ModalKind.Settings && !app.picker_cache_mode
-        assert app.cache_dir == target && app.settings_migrated_kind == 2u8
-        assert app.settings_migrated_to == target && resolve_cache_dir(base) == target
-        assert cache_stats(target).0 == 1u64 && app.cache_files == 1u64
+        let target_dir = join_path(target, CONFIG_DIR_NAME)
+        assert app.cache_dir == target_dir && app.settings_migrated_kind == 2u8
+        assert app.settings_migrated_to == target_dir && resolve_cache_dir(base) == target_dir
+        assert cache_stats(target_dir).0 == 1u64 && app.cache_files == 1u64
         let old_gone = !(try { std.sys.Fs.exists(join_path(cache_dir_path(base), "one.ymc"))? } catch { std.sys.IoError { .. } => true })
         assert old_gone
         let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
