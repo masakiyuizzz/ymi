@@ -1,0 +1,96 @@
+/// 用户配置：加载、保存与设置预设。
+namespace ymi_blood
+
+/// 持久化配置（时间单位为秒、空间单位为字节）。
+@derive(Copy, Eq, Show)
+pub struct Config {
+    lang: Lang = .Zh
+    cache_ttl_secs: u64 = 604800u64
+    cache_max_bytes: u64 = 268435456u64
+    cache_cleanup_secs: u64 = 86400u64,
+}
+
+/// 设置界面中可循环选择的预设。
+pub const TTL_OPTIONS: [u64; 6] = [3600u64, 86400u64, 604800u64, 2592000u64, 7776000u64, 0u64]
+pub const CACHE_MAX_OPTIONS: [u64; 6] = [67108864u64, 134217728u64, 268435456u64, 536870912u64, 1073741824u64, 0u64]
+pub const CLEANUP_OPTIONS: [u64; 6] = [3600u64, 21600u64, 43200u64, 86400u64, 604800u64, 0u64]
+
+fn parse_u64_opt(v: str) -> Option<u64> {
+    try {
+        .Some(std.num.parse_u64(v)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+/// 读取配置文件；不存在或内容不合法时回退到默认值。
+pub fn load_config(path: str) -> Config needs { std.sys.Fs } {
+    let cfg = Config {}
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return cfg,
+        std.Malformed { .. } => return cfg,
+    }
+    for line in text.lines() {
+        let t = line.trim()
+        if t.is_empty() || t.starts_with("#") { continue }
+        let eq = t.find("=") ?? 999999u64
+        if eq >= t.len() { continue }
+        let key = t[0..eq].trim()
+        let value = t[eq + 1u64..t.len()].trim()
+        if key == "language" || key == "lang" {
+            if parse_lang(value) is .Some(l) { cfg.lang = l }
+        } else if key == "cache_ttl_hours" {
+            if parse_u64_opt(value) is .Some(h) {
+                if h <= 876000u64 { cfg.cache_ttl_secs = h * 3600u64 }
+            }
+        } else if key == "cache_max_mb" {
+            if parse_u64_opt(value) is .Some(mb) {
+                if mb <= 1048576u64 { cfg.cache_max_bytes = mb * 1048576u64 }
+            }
+        } else if key == "cache_cleanup_hours" {
+            if parse_u64_opt(value) is .Some(h) {
+                if h <= 876000u64 { cfg.cache_cleanup_secs = h * 3600u64 }
+            }
+        }
+    }
+    cfg
+}
+
+/// 写入配置文件（自动创建父目录，原子替换）。
+pub fn save_config(path: str, cfg: Config) -> bool needs { std.sys.Fs } {
+    let parent = parent_dir(path)
+    let out = "version=1\nlanguage=${lang_code(cfg.lang)}\ncache_ttl_hours=${cfg.cache_ttl_secs / 3600u64}\ncache_max_mb=${cfg.cache_max_bytes / 1048576u64}\ncache_cleanup_hours=${cfg.cache_cleanup_secs / 3600u64}\n"
+    try {
+        if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(out))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// 在预设数组中循环切换；当前值不在预设中时按方向落到首/尾项。
+pub fn cycle_option(current: u64, options: [u64], forward: bool) -> u64 {
+    if options.is_empty() { return current }
+    let n = options.len()
+    let found = -1i64
+    let i = 0u64
+    while i < n {
+        if options[i] == current { found = i.to_i64(); break }
+        i += 1u64
+    }
+    if found < 0i64 {
+        if forward { return options[0] }
+        return options[n - 1u64]
+    }
+    let idx = found.to_u64()
+    if forward { return options[(idx + 1u64) % n] }
+    options[(idx + n - 1u64) % n]
+}
+
+/// 缓存上限的本地化文本。
+pub fn cache_limit_text(lang: Lang, bytes: u64) -> str {
+    if bytes == 0u64 { return tr(lang, "不限制", "Unlimited") }
+    human_size(bytes)
+}

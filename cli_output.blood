@@ -1,11 +1,11 @@
-/// 命令行中文提示、版本卡片与帮助文本。
+/// 命令行中英提示、版本卡片与帮助文本。
 namespace ymi_blood
 
 pub const APP_VERSION: str = "0.1.0"
 pub const BLOOD_VERSION: str = "0.0.25"
 
 /// 向标准错误打印带色标题和附加行。
-fn eprint_block(plain: bool, rgb: u32, title: str, lines: Vec<str>, hint: str) needs { std.sys.Stdio } {
+fn eprint_block(lang: Lang, plain: bool, rgb: u32, title: str, lines: Vec<str>, hint: str) needs { std.sys.Stdio } {
     let c = palette_main()
     let out = ""
     out.push(cli_paint(plain, rgb, true, false, title))
@@ -19,41 +19,44 @@ fn eprint_block(plain: bool, rgb: u32, title: str, lines: Vec<str>, hint: str) n
     }
     if !hint.is_empty() {
         out.push("  ")
-        out.push(cli_paint(plain, c.accent, true, false, "提示"))
+        out.push(cli_paint(plain, c.accent, true, false, tr(lang, "提示", "Hint")))
         out.push(cli_paint(plain, c.muted, false, false, "  $hint"))
     }
     std.sys.Stdio.eprintln(out.trim_end())
 }
 
 /// 通用错误。
-pub fn print_error(plain: bool, title: str, detail: str, hint: str) needs { std.sys.Stdio } {
+pub fn print_error(lang: Lang, plain: bool, title: str, detail: str, hint: str) needs { std.sys.Stdio } {
     let c = palette_main()
-    eprint_block(plain, c.red, "! $title", [detail.clone()], hint)
+    eprint_block(lang, plain, c.red, "! $title", [detail.clone()], hint)
 }
 
 /// 一般警告。
-pub fn print_warn(plain: bool, msg: str) needs { std.sys.Stdio } {
+pub fn print_warn(lang: Lang, plain: bool, msg: str) needs { std.sys.Stdio } {
     let c = palette_main()
-    let line = "${cli_paint(plain, c.amber, true, false, "● 提示")}  ${cli_paint(plain, c.muted, false, false, msg)}"
+    let tag = tr(lang, "● 提示", "● Note")
+    let line = "${cli_paint(plain, c.amber, true, false, tag)}  ${cli_paint(plain, c.muted, false, false, msg)}"
     std.sys.Stdio.eprintln(line)
 }
 
 /// 读取失败提示。
-priv fn print_load_error(plain: bool, is_io: bool, path: str) needs { std.sys.Stdio } {
+priv fn print_load_error(lang: Lang, plain: bool, is_io: bool, path: str) needs { std.sys.Stdio } {
     if is_io {
-        print_error(plain, "无法读取图片", "路径   $path", "请检查路径是否存在、是否为目录，或是否有读取权限")
+        print_error(lang, plain, tr(lang, "无法读取图片", "Cannot read image"), tr(lang, "路径   $path", "Path   $path"), tr(lang, "请检查路径是否存在、是否为目录，或是否有读取权限", "Check that the path exists, is not a directory, and is readable"))
     } else {
-        print_error(plain, "无法读取图片", "路径   $path", "请检查文件权限后重试")
+        print_error(lang, plain, tr(lang, "无法读取图片", "Cannot read image"), tr(lang, "路径   $path", "Path   $path"), tr(lang, "请检查文件权限后重试", "Check file permissions and try again"))
     }
 }
 
-/// 解码失败提示。
-pub fn print_decode_error(plain: bool, path: str, reason: str) needs { std.sys.Stdio } {
-    print_error(plain, "无法显示图片", "图片   $path\n原因   $reason", "支持 PNG / JPEG / GIF / WebP / BMP / QOI / PPM，可用 ymi info <图片> 检查")
+/// 解码失败提示（reason 为语言无关错误代码）。
+pub fn print_decode_error(lang: Lang, plain: bool, path: str, reason: str) needs { std.sys.Stdio } {
+    let detail = tr(lang, "图片   $path\n原因   ${load_error_text(lang, reason)}", "Image  $path\nReason ${load_error_text(lang, reason)}")
+    let hint = tr(lang, "支持 PNG / JPEG / GIF / WebP / BMP / QOI / PPM，可用 ymi info <图片> 检查", "Supports PNG / JPEG / GIF / WebP / BMP / QOI / PPM; inspect with ymi info <image>")
+    print_error(lang, plain, tr(lang, "无法显示图片", "Cannot display image"), detail, hint)
 }
 
 /// `ymi -v` 简短版本说明。
-pub fn version_short(plain: bool) -> str {
+pub fn version_short(lang: Lang, plain: bool) -> str {
     let c = palette_main()
     let out = ""
     out.push(cli_paint(plain, c.accent, true, false, "◆ "))
@@ -61,15 +64,15 @@ pub fn version_short(plain: bool) -> str {
     out.push(" ")
     out.push(cli_paint(plain, c.green, true, false, APP_VERSION))
     out.push(cli_paint(plain, c.dim, false, false, "  ─  "))
-    out.push(cli_paint(plain, c.text, false, false, "终端图片查看器"))
+    out.push(cli_paint(plain, c.text, false, false, tr(lang, "终端图片查看器", "Terminal image viewer")))
     out.push("\n  ")
-    out.push(cli_paint(plain, c.muted, false, true, "Kitty 图形协议 · 智能回退 · 流式输出与交互式 TUI"))
+    out.push(cli_paint(plain, c.muted, false, true, tr(lang, "Kitty 图形协议 · 智能回退 · 流式输出与交互式 TUI", "Kitty graphics · smart fallback · streaming & interactive TUI")))
     out.push("\n")
     out
 }
 
 /// `ymi --version` 详细版本卡片。
-pub fn version_long(plain: bool) -> str {
+pub fn version_long(lang: Lang, plain: bool) -> str {
     let c = palette_main()
     let out = ""
     let banner: [str; 6] = [
@@ -93,17 +96,29 @@ pub fn version_long(plain: bool) -> str {
     out.push(cli_paint(plain, c.green, true, false, APP_VERSION))
     out.push("  ")
     out.push(cli_paint(plain, c.dim, false, false, "·  "))
-    out.push(cli_paint(plain, c.text, false, false, "终端图片查看器"))
+    out.push(cli_paint(plain, c.text, false, false, tr(lang, "终端图片查看器", "Terminal image viewer")))
     out.push("\n\n")
-    let rows: [str; 7] = [
-        "版本信息|0.1.0 · 正式版",
-        "编译工具|Blood 0.0.25 · 原生可执行文件",
-        "显示协议|Kitty · iTerm2 · Sixel · 半块真彩 · 256 色 · 16 色 · ASCII",
-        "图像格式|PNG · JPEG · GIF · WebP · BMP · QOI · PPM",
-        "查看功能|水平与垂直镜像 · 任意角度旋转 · 缩放 · 平移 · 适应窗口",
-        "选图弹窗|三栏文件浏览器 · 实时筛选 · 缩略图预览",
-        "开源许可|MIT",
-    ]
+    let rows: [str; 7] = if lang is .Zh {
+        [
+            "版本信息|0.1.0 · 正式版",
+            "编译工具|Blood 0.0.25 · 原生可执行文件",
+            "显示协议|Kitty · iTerm2 · Sixel · 半块真彩 · 256 色 · 16 色 · ASCII",
+            "图像格式|PNG · JPEG · GIF · WebP · BMP · QOI · PPM",
+            "查看功能|水平与垂直镜像 · 任意角度旋转 · 缩放 · 平移 · 适应窗口",
+            "选图弹窗|三栏文件浏览器 · 实时筛选 · 缩略图预览",
+            "开源许可|MIT",
+        ]
+    } else {
+        [
+            "Version|0.1.0 · Stable",
+            "Toolchain|Blood 0.0.25 · native executable",
+            "Protocols|Kitty · iTerm2 · Sixel · half-block · 256 · 16 · ASCII",
+            "Formats|PNG · JPEG · GIF · WebP · BMP · QOI · PPM",
+            "Viewer|Mirror H/V · arbitrary rotation · zoom · pan · fit",
+            "Picker|Three-pane browser · live filter · thumbnail preview",
+            "License|MIT",
+        ]
+    }
     for ri in 0..rows.len() {
         let row = rows[ri].clone()
         let cut = row.find("|") ?? 0u64
@@ -117,15 +132,15 @@ pub fn version_long(plain: bool) -> str {
         let _ = row
     }
     out.push("\n  ")
-    out.push(cli_paint(plain, c.amber, true, false, "提示"))
+    out.push(cli_paint(plain, c.amber, true, false, tr(lang, "提示", "Hint")))
     out.push(cli_paint(plain, c.muted, false, false, "  "))
-    out.push(cli_paint(plain, c.muted, false, false, "运行 ymi 打开选图弹窗 · ymi <图片> 流式预览 · ymi --help 查看全部用法"))
+    out.push(cli_paint(plain, c.muted, false, false, tr(lang, "运行 ymi 打开选图弹窗 · ymi <图片> 流式预览 · ymi --help 查看全部用法", "Run ymi to open the picker · ymi <image> to preview · ymi --help for all options")))
     out.push("\n")
     out
 }
 
 /// 帮助文本。
-pub fn help_text(plain: bool) -> str {
+pub fn help_text(lang: Lang, plain: bool) -> str {
     let c = palette_main()
     let out = ""
     out.push(cli_paint(plain, c.accent, true, false, "◆ "))
@@ -133,71 +148,125 @@ pub fn help_text(plain: bool) -> str {
     out.push(" ")
     out.push(cli_paint(plain, c.green, true, false, APP_VERSION))
     out.push(cli_paint(plain, c.dim, false, false, "  ─  "))
-    out.push(cli_paint(plain, c.text, false, false, "终端图片查看器"))
+    out.push(cli_paint(plain, c.text, false, false, tr(lang, "终端图片查看器", "Terminal image viewer")))
     out.push("\n\n")
-    let title = cli_paint(plain, c.accent, true, false, "用法")
+    let title = cli_paint(plain, c.accent, true, false, tr(lang, "用法", "Usage"))
     out.push("$title\n")
-    let usage: [str; 8] = [
-        "ymi [选项] <图片>          流式输出图片（类似 chafa）",
-        "ymi -f kitty -c full --fit-width --align center <图片>   chafa 风格调用",
-        "ymi                      打开交互式 TUI 选图弹窗",
-        "ymi <目录>                在指定目录打开选图弹窗",
-        "ymi view [选项] [路径]    进入 TUI 查看器（图片或目录）",
-        "ymi info <图片>           查看图片信息",
-        "ymi -v | --version       简短 / 详细版本信息",
-        "ymi -h | --help          显示本帮助",
-    ]
+    let usage: [str; 9] = if lang is .Zh {
+        [
+            "ymi [选项] <图片>          流式输出图片（类似 chafa）",
+            "ymi -f kitty -c full --fit-width --align center <图片>   chafa 风格调用",
+            "ymi                      打开交互式 TUI 选图弹窗",
+            "ymi <目录>                在指定目录打开选图弹窗",
+            "ymi view [选项] [路径]    进入 TUI 查看器（图片或目录）",
+            "ymi info <图片>           查看图片信息",
+            "ymi language [zh|en]     查看或切换界面语言（写入配置）",
+            "ymi -v | --version       简短 / 详细版本信息",
+            "ymi -h | --help          显示本帮助",
+        ]
+    } else {
+        [
+            "ymi [options] <image>      Stream an image (chafa-like)",
+            "ymi -f kitty -c full --fit-width --align center <image>   chafa-style alias",
+            "ymi                        Open the interactive TUI picker",
+            "ymi <directory>            Open the picker in a directory",
+            "ymi view [options] [path]  Open the TUI viewer (image or directory)",
+            "ymi info <image>           Show image information",
+            "ymi language [zh|en]       Show or switch UI language (saved to config)",
+            "ymi -v | --version         Short / detailed version information",
+            "ymi -h | --help            Show this help",
+        ]
+    }
     for li in 0..usage.len() {
         let line = usage[li].clone()
         out.push("  ${cli_paint(plain, c.text, false, false, line)}\n")
     }
     out.push("\n")
-    out.push(cli_paint(plain, c.accent, true, false, "选项"))
+    out.push(cli_paint(plain, c.accent, true, false, tr(lang, "选项", "Options")))
     out.push("\n")
-    let opts: [str; 11] = [
-        "-p, --protocol <协议>    auto kitty iterm sixel half c256 c16 ascii（默认 auto）",
-        "-f, --format <格式>      auto kitty iterm sixels symbols half c256 c16 ascii",
-        "-c, --colors <模式>      full 256 240 16 16/8 8 2 none（默认按终端能力）",
-        "-s, --size <宽x高>       流式输出的最大单元格尺寸，例如 60x24",
-        "    --fit-width          流式输出按终端宽度铺满，高度可超出窗口",
-        "    --align <对齐>       center left right，或 top,left / mid,mid 等（默认 center）",
-        "-i, --tui                以 TUI 查看图片",
-        "    --left               等同 --align left（兼容旧用法）",
-        "    --plain              纯文本样式（不加颜色）",
-        "-h, --help               显示本帮助",
-        "-v, --version            简短版本；--version 输出详细版本",
-    ]
+    let opts: [str; 11] = if lang is .Zh {
+        [
+            "-p, --protocol <协议>    auto kitty iterm sixel half c256 c16 ascii（默认 auto）",
+            "-f, --format <格式>      auto kitty iterm sixels symbols half c256 c16 ascii",
+            "-c, --colors <模式>      full 256 240 16 16/8 8 2 none（默认按终端能力）",
+            "-s, --size <宽x高>       流式输出的最大单元格尺寸，例如 60x24",
+            "    --fit-width          流式输出按终端宽度铺满，高度可超出窗口",
+            "    --align <对齐>       center left right，或 top,left / mid,mid 等（默认 center）",
+            "-i, --tui                以 TUI 查看图片",
+            "    --left               等同 --align left（兼容旧用法）",
+            "    --plain              纯文本样式（不加颜色）",
+            "-h, --help               显示本帮助",
+            "-v, --version            简短版本；--version 输出详细版本",
+        ]
+    } else {
+        [
+            "-p, --protocol <name>    auto kitty iterm sixel half c256 c16 ascii (default auto)",
+            "-f, --format <name>      auto kitty iterm sixels symbols half c256 c16 ascii",
+            "-c, --colors <mode>      full 256 240 16 16/8 8 2 none (auto by terminal)",
+            "-s, --size <WxH>         Max streaming cell size, e.g. 60x24",
+            "    --fit-width          Fill terminal width; height may exceed the window",
+            "    --align <align>      center left right, or top,left / mid,mid (default center)",
+            "-i, --tui                Open the image in the TUI viewer",
+            "    --left               Same as --align left (legacy alias)",
+            "    --plain              Plain text style (no colors)",
+            "-h, --help               Show this help",
+            "-v, --version            Short version; --version shows details",
+        ]
+    }
     for li in 0..opts.len() {
         let line = opts[li].clone()
         if !line.is_empty() { out.push("  ${cli_paint(plain, c.text, false, false, line)}\n") }
     }
     out.push("\n")
-    out.push(cli_paint(plain, c.accent, true, false, "TUI 按键"))
+    out.push(cli_paint(plain, c.accent, true, false, tr(lang, "TUI 按键", "TUI keys")))
     out.push("\n")
-    let keys: [str; 5] = [
-        "↑↓←→ / 鼠标拖动          平移图片          + / - / 滚轮   缩放",
-        "r / R                    旋转 ±90°         . / ,          旋转 ±15°",
-        "m / M                    水平 / 垂直镜像    0 / x          适应窗口 / 重置",
-        "o 或 Tab                 打开选图弹窗      n / p          下一张 / 上一张",
-        "?                        按键说明          q              退出",
-    ]
+    let keys: [str; 6] = if lang is .Zh {
+        [
+            "↑↓←→ / 鼠标拖动          平移图片          + / - / 滚轮   缩放",
+            "r / R                    旋转 ±90°         . / ,          旋转 ±15°",
+            "m / M                    水平 / 垂直镜像    0 / x          适应窗口 / 重置",
+            "o 或 Tab                 打开选图弹窗      n / p          下一张 / 上一张",
+            "s                        打开设置          ? / q          帮助 / 退出",
+            "选图弹窗内 Ctrl+S        打开设置",
+        ]
+    } else {
+        [
+            "↑↓←→ / drag              Pan image         + / - / wheel    Zoom",
+            "r / R                    Rotate ±90°       . / ,            Rotate ±15°",
+            "m / M                    Mirror H / V      0 / x            Fit / reset",
+            "o or Tab                 Open picker       n / p            Next / previous",
+            "s                        Settings          ? / q            Help / quit",
+            "Ctrl+S in picker         Settings",
+        ]
+    }
     for li in 0..keys.len() {
         let line = keys[li].clone()
         if !line.is_empty() { out.push("  ${cli_paint(plain, c.text, false, false, line)}\n") }
     }
     out.push("\n")
-    out.push(cli_paint(plain, c.accent, true, false, "选图弹窗"))
+    out.push(cli_paint(plain, c.accent, true, false, tr(lang, "选图弹窗", "Picker")))
     out.push("\n")
-    let picker: [str; 2] = [
-        "↑↓ / Home / End 选择 · → 或 Enter 打开 · ← / Backspace 返回上级 · Esc 关闭",
-        "直接输入即筛选 · 鼠标单击选中，再次单击打开 · 滚轮浏览",
-    ]
+    let picker: [str; 2] = if lang is .Zh {
+        [
+            "↑↓ / Home / End 选择 · → 或 Enter 打开 · ← / Backspace 返回上级 · Esc 关闭",
+            "直接输入即筛选 · 鼠标单击选中，再次单击打开 · 滚轮浏览 · Ctrl+S 设置",
+        ]
+    } else {
+        [
+            "↑↓ / Home / End select · → or Enter open · ← / Backspace parent · Esc close",
+            "Type to filter · click to select, click again to open · wheel · Ctrl+S settings",
+        ]
+    }
     for li in 0..picker.len() {
         let line = picker[li].clone()
         if !line.is_empty() { out.push("  ${cli_paint(plain, c.text, false, false, line)}\n") }
     }
     out.push("\n")
-    out.push(cli_paint(plain, c.dim, false, false, "  环境变量  YMI_PROTOCOL 指定默认协议 · YMI_PLAIN=1 或 --plain 关闭彩色样式"))
+    let env_line = tr(lang, "  环境变量  YMI_PROTOCOL 指定默认协议 · YMI_PLAIN=1 或 --plain 关闭彩色样式", "  Environment  YMI_PROTOCOL default protocol · YMI_PLAIN=1 or --plain disables color")
+    out.push(cli_paint(plain, c.dim, false, false, env_line))
+    out.push("\n")
+    let paths_line = tr(lang, "  配置文件 ~/.config/ym/ymi · 缓存目录 ~/Pictures/ymi", "  Config ~/.config/ym/ymi · Cache ~/Pictures/ymi")
+    out.push(cli_paint(plain, c.dim, false, false, paths_line))
     out.push("\n")
     out
 }

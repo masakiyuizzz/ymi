@@ -148,22 +148,22 @@ test "文本与路径工具" {
 }
 
 test "版本与帮助文本为中文并含样式差异" {
-    let short_p = version_short(true)
+    let short_p = version_short(Lang.Zh, true)
     assert short_p.contains("ymi 0.1.0") && short_p.contains("终端图片查看器")
     assert !short_p.contains("\u{1b}[")
-    let short_c = version_short(false)
+    let short_c = version_short(Lang.Zh, false)
     assert short_c.contains("\u{1b}[1;38;2;") && short_c.contains("\u{1b}[0m")
-    let long_p = version_long(true)
+    let long_p = version_long(Lang.Zh, true)
     assert long_p.contains("██╗") && long_p.contains("显示协议") && long_p.contains("Blood 0.0.25")
     assert long_p.contains("Kitty") && long_p.contains("Sixel")
-    let long_c = version_long(false)
+    let long_c = version_long(Lang.Zh, false)
     assert long_c.contains("\u{1b}[1;38;2;")
-    let help_p = help_text(true)
+    let help_p = help_text(Lang.Zh, true)
     assert help_p.contains("用法") && help_p.contains("--protocol") && help_p.contains("TUI 按键")
     assert !help_p.contains("\u{1b}[")
-    let help_c = help_text(false)
+    let help_c = help_text(Lang.Zh, false)
     assert help_c.contains("\u{1b}[1;38;2;92;200;255m")
-    assert help_text(true).len() > version_short(true).len() * 8u64
+    assert help_text(Lang.Zh, true).len() > version_short(Lang.Zh, true).len() * 8u64
 }
 
 priv fn bytes_to_text(b: std.bytes.Bytes) -> str {
@@ -184,7 +184,7 @@ priv fn tiny_metrics() -> TermMetrics {
     TermMetrics { cols: 20u32, rows: 10u32, cell_w: 10u32, cell_h: 20u32, tty_out: false, tty_in: false }
 }
 
-priv fn stream_bytes_or_empty(p: Protocol, img: LoadedImage, m: TermMetrics, o: StreamOptions) -> Vec<u8> {
+priv fn stream_bytes_or_empty(p: Protocol, img: LoadedImage, m: TermMetrics, o: StreamOptions) -> Vec<u8> needs { std.sys.Fs } {
     try {
         build_stream_bytes(p, img, m, o)?
     } catch {
@@ -195,6 +195,7 @@ priv fn stream_bytes_or_empty(p: Protocol, img: LoadedImage, m: TermMetrics, o: 
 }
 
 test "流式输出各协议结构" {
+    provide { std.sys.SystemFs } {
     let img = tiny_loaded()
     let m = tiny_metrics()
     let base = StreamOptions {}
@@ -220,6 +221,7 @@ test "流式输出各协议结构" {
     let payload = it[start..bel]
     let png = std.enc.base64_decode_vec(std.bytes.of_str(payload), std.enc.Base64.Standard) ?? []
     assert png.len() > 8u64 && png[0] == 137u8 && png[1] == 80u8 && png[2] == 78u8 && png[3] == 71u8
+    }
 }
 
 test "流式尺寸适配" {
@@ -232,6 +234,7 @@ test "流式尺寸适配" {
 }
 
 test "按宽适配与左右对齐" {
+    provide { std.sys.SystemFs } {
     let (c1, r1) = fit_cells_width(960, 600, 80, 10, 20)
     assert c1 == 80u32 && r1 == 25u32
     let (c2, r2) = fit_cells_width(100, 1000, 40, 10, 20)
@@ -260,6 +263,7 @@ test "按宽适配与左右对齐" {
     // 4 列×100 像素宽：scale=0.4，高 1000→400 像素→20 行。
     let lines = sw.split("\n")
     assert lines.len() == 21u64
+    }
 }
 
 test "筛选视图与滚动窗口" {
@@ -305,4 +309,24 @@ test "目录条目排序比较" {
     assert cmp_dir_items(f1, d1) is .Greater
     assert cmp_names("abc", "ABC") is .Greater
     assert cmp_names("same", "same") is .Equal
+}
+
+test "英文帮助与语言命令解析" {
+    let short_p = version_short(Lang.En, true)
+    assert short_p.contains("Terminal image viewer") && short_p.contains("smart fallback")
+    let long_p = version_long(Lang.En, true)
+    assert long_p.contains("Protocols") && long_p.contains("License")
+    let help_p = help_text(Lang.En, true)
+    assert help_p.contains("Usage") && help_p.contains("language [zh|en]")
+    assert help_p.contains("TUI keys") && help_p.contains("Settings")
+    assert !help_p.contains("用法") && !help_p.contains("终端图片查看器")
+    let a1: Vec<str> = ["language", "en"]
+    let a = parse_cli(a1)?
+    assert a.command == "language" && a.path == "en"
+    let a2: Vec<str> = ["lang"]
+    let b = parse_cli(a2)?
+    assert b.command == "lang" && b.path.is_empty()
+    let zh_help = help_text(Lang.Zh, true)
+    assert zh_help.contains("用法") && zh_help.contains("language [zh|en]")
+    assert zh_help.contains("设置") && zh_help.contains("缓存")
 }

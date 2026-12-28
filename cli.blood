@@ -230,7 +230,7 @@ pub fn parse_cli(args: Vec<str>) -> CliArgs fails { CliError } {
             }
             else { fail CliError.UnknownOption { opt: arg.clone() } }
         } else {
-            if parsed.command.is_empty() && parsed.path.is_empty() && (arg == "view" || arg == "browse" || arg == "pick" || arg == "info" || arg == "help" || arg == "version") {
+            if parsed.command.is_empty() && parsed.path.is_empty() && (arg == "view" || arg == "browse" || arg == "pick" || arg == "info" || arg == "help" || arg == "version" || arg == "language" || arg == "lang") {
                 parsed.command = arg.clone()
                 if arg == "help" { parsed.show_help = true }
                 if arg == "version" { parsed.show_version_long = true }
@@ -258,29 +258,44 @@ pub fn modified_text(t: std.time.Timestamp) -> str needs { std.sys.Clock } {
         let dt = std.time.local(t)?
         std.time.format_civil(dt, "%Y-%m-%d %H:%M")
     } catch {
-        std.sys.IoError { .. } => "未知",
+        std.sys.IoError { .. } => "-",
     }
 }
 
 /// 图片信息卡片文本。
-pub fn info_text(plain: bool, path: str, loaded: LoadedImage, modified: str) -> str {
+pub fn info_text(lang: Lang, plain: bool, path: str, loaded: LoadedImage, modified: str) -> str {
     let c = palette_main()
     let out = ""
     out.push(cli_paint(plain, c.accent, true, false, "◆ "))
-    out.push(cli_paint(plain, c.strong, true, false, "图片信息"))
+    out.push(cli_paint(plain, c.strong, true, false, tr(lang, "图片信息", "Image info")))
     out.push("\n")
     let ch = loaded.channels
-    let model = if ch == 1u8 { "灰度" } else if ch == 2u8 { "灰度+透明" } else if ch == 3u8 { "RGB" } else { "RGBA" }
-    let alpha = if loaded.has_alpha { "含透明通道" } else { "无透明通道" }
+    let model = if lang is .Zh {
+        if ch == 1u8 { "灰度" } else if ch == 2u8 { "灰度+透明" } else if ch == 3u8 { "RGB" } else { "RGBA" }
+    } else {
+        if ch == 1u8 { "grayscale" } else if ch == 2u8 { "grayscale+alpha" } else if ch == 3u8 { "RGB" } else { "RGBA" }
+    }
+    let alpha = if loaded.has_alpha { tr(lang, "含透明通道", "with alpha") } else { tr(lang, "无透明通道", "no alpha") }
     let w = loaded.img.w
     let h = loaded.img.h
-    let rows: [str; 5] = [
-        "路径|$path",
-        "格式|${loaded.fmt} · $model · $alpha",
-        "尺寸|$w × $h 像素",
-        "体积|${human_size(loaded.file_size)}（${loaded.file_size} 字节）",
-        "修改|$modified",
-    ]
+    let mtext = if modified.is_empty() || modified == "-" { tr(lang, "未知", "unknown") } else { modified.clone() }
+    let rows: [str; 5] = if lang is .Zh {
+        [
+            "路径|$path",
+            "格式|${loaded.fmt} · $model · $alpha",
+            "尺寸|$w × $h 像素",
+            "体积|${human_size(loaded.file_size)}（${loaded.file_size} 字节）",
+            "修改|$mtext",
+        ]
+    } else {
+        [
+            "Path|$path",
+            "Format|${loaded.fmt} · $model · $alpha",
+            "Size|$w × $h px",
+            "File|${human_size(loaded.file_size)} (${loaded.file_size} bytes)",
+            "Modified|$mtext",
+        ]
+    }
     for ri in 0..5u64 {
         let row = rows[ri].clone()
         let cut = row.find("|") ?? 0u64
@@ -296,17 +311,17 @@ pub fn info_text(plain: bool, path: str, loaded: LoadedImage, modified: str) -> 
     out
 }
 
-fn report_cli_error(e: CliError) needs { std.sys.Stdio } {
+fn report_cli_error(lang: Lang, e: CliError) needs { std.sys.Stdio } {
     let plain = false
     match e {
-        CliError.UnknownOption { opt } => print_error(plain, "未知选项", "选项   $opt", "运行 ymi --help 查看可用选项"),
-        CliError.MissingValue { opt } => print_error(plain, "选项缺少参数", "选项   $opt", "运行 ymi --help 查看用法"),
-        CliError.BadProtocol { value } => print_error(plain, "协议名称无效", "输入   $value", "可选 auto kitty iterm sixel half c256 c16 ascii"),
-        CliError.BadSize { value } => print_error(plain, "尺寸格式不正确", "输入   $value", "示例 60x24 表示最多 60 列、24 行"),
-        CliError.BadFormat { value } => print_error(plain, "格式名称无效", "输入   $value", "可选 auto kitty iterm sixel symbols half c256 c16 ascii"),
-        CliError.BadColor { value } => print_error(plain, "颜色模式无效", "输入   $value", "可选 full 256 240 16 16/8 8 2 none auto"),
-        CliError.BadAlign { value } => print_error(plain, "对齐方式无效", "输入   $value", "可选 center left right，或 top,left 这类组合"),
-        CliError.ExtraArg { arg } => print_error(plain, "参数过多", "多余   $arg", "一次只能指定一个图片或目录"),
+        CliError.UnknownOption { opt } => print_error(lang, plain, tr(lang, "未知选项", "Unknown option"), tr(lang, "选项   $opt", "Option $opt"), tr(lang, "运行 ymi --help 查看可用选项", "Run ymi --help to list options")),
+        CliError.MissingValue { opt } => print_error(lang, plain, tr(lang, "选项缺少参数", "Option requires a value"), tr(lang, "选项   $opt", "Option $opt"), tr(lang, "运行 ymi --help 查看用法", "Run ymi --help for usage")),
+        CliError.BadProtocol { value } => print_error(lang, plain, tr(lang, "协议名称无效", "Invalid protocol"), tr(lang, "输入   $value", "Input  $value"), "auto kitty iterm sixel half c256 c16 ascii"),
+        CliError.BadSize { value } => print_error(lang, plain, tr(lang, "尺寸格式不正确", "Invalid size"), tr(lang, "输入   $value", "Input  $value"), tr(lang, "示例 60x24 表示最多 60 列、24 行", "Example: 60x24 means at most 60 columns and 24 rows")),
+        CliError.BadFormat { value } => print_error(lang, plain, tr(lang, "格式名称无效", "Invalid format"), tr(lang, "输入   $value", "Input  $value"), "auto kitty iterm sixels symbols half c256 c16 ascii"),
+        CliError.BadColor { value } => print_error(lang, plain, tr(lang, "颜色模式无效", "Invalid color mode"), tr(lang, "输入   $value", "Input  $value"), "full 256 240 16 16/8 8 2 none auto"),
+        CliError.BadAlign { value } => print_error(lang, plain, tr(lang, "对齐方式无效", "Invalid alignment"), tr(lang, "输入   $value", "Input  $value"), tr(lang, "可选 center left right，或 top,left 这类组合", "Use center, left, right, or a combination like top,left")),
+        CliError.ExtraArg { arg } => print_error(lang, plain, tr(lang, "参数过多", "Too many arguments"), tr(lang, "多余   $arg", "Extra  $arg"), tr(lang, "一次只能指定一个图片或目录", "Specify only one image or directory")),
     }
 }
 
@@ -336,20 +351,62 @@ fn resolved_protocol(a: CliArgs) -> Option<Protocol> {
 }
 
 /// CLI 主流程（在已提供宿主层的作用域内调用）。
+fn handle_language_command(arg: str, plain: bool, cfg: Config, cfg_path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let c = palette_main()
+    let bullet = cli_paint(plain, c.accent, true, false, "◆ ")
+    if arg.is_empty() {
+        let label = tr(cfg.lang, "语言", "Language")
+        let config_label = tr(cfg.lang, "配置", "Config")
+        let title_s = cli_paint(plain, c.strong, true, false, label)
+        let name_s = cli_paint(plain, c.text, false, false, lang_native_name(cfg.lang))
+        let config_s = cli_paint(plain, c.accent, true, false, config_label)
+        let path_s = cli_paint(plain, c.muted, false, false, cfg_path)
+        let out = "${bullet}${title_s}  ${name_s}\n  ${config_s}  ${path_s}\n"
+        let _ = write_stdout_text(out)
+        return 0u8
+    }
+    let parsed = parse_lang(arg)
+    if parsed is .None {
+        print_error(cfg.lang, plain, tr(cfg.lang, "语言名称无效", "Invalid language"), tr(cfg.lang, "输入   $arg", "Input  $arg"), "zh 中文 | en English")
+        return 2u8
+    }
+    let next_cfg = cfg
+    next_cfg.lang = parsed ?? Lang.Zh
+    if !save_config(cfg_path, next_cfg) {
+        print_error(cfg.lang, plain, tr(cfg.lang, "无法保存配置", "Cannot save config"), tr(cfg.lang, "路径   $cfg_path", "Path   $cfg_path"), tr(cfg.lang, "请检查目录写入权限", "Check write permission for the directory"))
+        return 1u8
+    }
+    let l = next_cfg.lang
+    let title = tr(l, "界面语言已切换为中文", "UI language switched to English")
+    let detail = tr(l, "配置已保存到 $cfg_path", "Saved to $cfg_path")
+    let title_s = cli_paint(plain, c.strong, true, false, title)
+    let detail_s = cli_paint(plain, c.muted, false, false, detail)
+    let out = "${bullet}${title_s}\n  ${detail_s}\n"
+    let _ = write_stdout_text(out)
+    0u8
+}
+
 pub fn cli_main() -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     let args = std.os.args()
+    let home = std.sys.Env.var("HOME") ?? ""
+    let cfg_path = config_file_path(home)
+    let cfg = load_config(cfg_path)
+    let lang = cfg.lang
     let parsed = try { parse_cli(args)? } catch {
-        CliError.UnknownOption { opt } => { report_cli_error(CliError.UnknownOption { opt: opt.clone() }); return 2u8 },
-        CliError.MissingValue { opt } => { report_cli_error(CliError.MissingValue { opt: opt.clone() }); return 2u8 },
-        CliError.BadProtocol { value } => { report_cli_error(CliError.BadProtocol { value: value.clone() }); return 2u8 },
-        CliError.BadSize { value } => { report_cli_error(CliError.BadSize { value: value.clone() }); return 2u8 },
-        CliError.BadFormat { value } => { report_cli_error(CliError.BadFormat { value: value.clone() }); return 2u8 },
-        CliError.BadColor { value } => { report_cli_error(CliError.BadColor { value: value.clone() }); return 2u8 },
-        CliError.BadAlign { value } => { report_cli_error(CliError.BadAlign { value: value.clone() }); return 2u8 },
-        CliError.ExtraArg { arg } => { report_cli_error(CliError.ExtraArg { arg: arg.clone() }); return 2u8 },
+        CliError.UnknownOption { opt } => { report_cli_error(lang, CliError.UnknownOption { opt: opt.clone() }); return 2u8 },
+        CliError.MissingValue { opt } => { report_cli_error(lang, CliError.MissingValue { opt: opt.clone() }); return 2u8 },
+        CliError.BadProtocol { value } => { report_cli_error(lang, CliError.BadProtocol { value: value.clone() }); return 2u8 },
+        CliError.BadSize { value } => { report_cli_error(lang, CliError.BadSize { value: value.clone() }); return 2u8 },
+        CliError.BadFormat { value } => { report_cli_error(lang, CliError.BadFormat { value: value.clone() }); return 2u8 },
+        CliError.BadColor { value } => { report_cli_error(lang, CliError.BadColor { value: value.clone() }); return 2u8 },
+        CliError.BadAlign { value } => { report_cli_error(lang, CliError.BadAlign { value: value.clone() }); return 2u8 },
+        CliError.ExtraArg { arg } => { report_cli_error(lang, CliError.ExtraArg { arg: arg.clone() }); return 2u8 },
     }
     if env_flag("YMI_PLAIN") { parsed.plain = true }
+    if parsed.command == "language" || parsed.command == "lang" {
+        return handle_language_command(parsed.path, parsed.plain, cfg, cfg_path)
+    }
     if !parsed.protocol_set && !parsed.format_symbols && parsed.color_protocol.is_none() {
         if std.sys.Env.var("YMI_PROTOCOL") is .Some(v) {
             let low = ascii_lower(v.trim())
@@ -358,50 +415,50 @@ pub fn cli_main() -> u8
                     parsed.protocol = .Some(p)
                     parsed.protocol_set = true
                 } else {
-                    print_error(parsed.plain, "环境变量 YMI_PROTOCOL 无效", "取值   $v", "可选 auto kitty iterm sixel half c256 c16 ascii")
+                    print_error(lang, parsed.plain, tr(lang, "环境变量 YMI_PROTOCOL 无效", "Invalid YMI_PROTOCOL environment variable"), tr(lang, "取值   $v", "Value  $v"), "auto kitty iterm sixel half c256 c16 ascii")
                     return 2u8
                 }
             }
         }
     }
-    if parsed.show_help { let _ = write_stdout_text(help_text(parsed.plain)); return 0u8 }
-    if parsed.show_version_long { let _ = write_stdout_text(version_long(parsed.plain)); return 0u8 }
-    if parsed.show_version_short { let _ = write_stdout_text(version_short(parsed.plain)); return 0u8 }
+    if parsed.show_help { let _ = write_stdout_text(help_text(lang, parsed.plain)); return 0u8 }
+    if parsed.show_version_long { let _ = write_stdout_text(version_long(lang, parsed.plain)); return 0u8 }
+    if parsed.show_version_short { let _ = write_stdout_text(version_short(lang, parsed.plain)); return 0u8 }
     let resolved = resolved_protocol(parsed)
     if parsed.path.is_empty() {
         if parsed.command == "info" {
-            print_error(parsed.plain, "缺少图片路径", "用法   ymi info <图片>", "运行 ymi --help 查看用法")
+            print_error(lang, parsed.plain, tr(lang, "缺少图片路径", "Missing image path"), tr(lang, "用法   ymi info <图片>", "Usage  ymi info <image>"), tr(lang, "运行 ymi --help 查看用法", "Run ymi --help for usage"))
             return 2u8
         }
-        return run_tui_command(parsed.command, "", resolved, parsed.plain)
+        return run_tui_command(parsed.command, "", resolved, parsed.plain, cfg)
     }
     let expanded = std.path.normalize(expand_home(parsed.path))
     let full = absolute_path(expanded)
     let st = try { std.sys.Fs.lstat(full)? } catch {
         std.sys.IoError { .. } => {
-            print_error(parsed.plain, "路径不存在或无法访问", "路径   $full", "请检查路径后重试")
+            print_error(lang, parsed.plain, tr(lang, "路径不存在或无法访问", "Path not found or inaccessible"), tr(lang, "路径   $full", "Path   $full"), tr(lang, "请检查路径后重试", "Check the path and try again"))
             return 1u8
         },
     }
     if parsed.command == "info" {
         if st.kind is .Dir {
-            print_error(parsed.plain, "目标不是图片", "路径   $full", "请指定一个图片文件")
+            print_error(lang, parsed.plain, tr(lang, "目标不是图片", "Target is not an image"), tr(lang, "路径   $full", "Path   $full"), tr(lang, "请指定一个图片文件", "Specify an image file"))
             return 1u8
         }
         let loaded = try { load_image_file(full)? } catch {
-            LoadError.Io { path } => { print_load_error(parsed.plain, true, path); return 1u8 },
-            LoadError.Decode { path, reason } => { print_decode_error(parsed.plain, path, reason); return 1u8 },
+            LoadError.Io { path } => { print_load_error(lang, parsed.plain, true, path); return 1u8 },
+            LoadError.Decode { path, reason } => { print_decode_error(lang, parsed.plain, path, reason); return 1u8 },
         }
         let mtime = modified_text(st.modified)
-        let _ = write_stdout_text(info_text(parsed.plain, full, loaded, mtime))
+        let _ = write_stdout_text(info_text(lang, parsed.plain, full, loaded, mtime))
         return 0u8
     }
     if st.kind is .Dir {
-        return run_tui_command("browse", full, resolved, parsed.plain)
+        return run_tui_command("browse", full, resolved, parsed.plain, cfg)
     }
     if parsed.command == "view" || parsed.force_tui {
-        return run_tui_command("view", full, resolved, parsed.plain)
+        return run_tui_command("view", full, resolved, parsed.plain, cfg)
     }
-    let opts = StreamOptions { protocol: resolved, max_cols: parsed.max_cols, max_rows: parsed.max_rows, align: parsed.align, fit_width: parsed.fit_width, plain: parsed.plain }
+    let opts = StreamOptions { protocol: resolved, max_cols: parsed.max_cols, max_rows: parsed.max_rows, align: parsed.align, fit_width: parsed.fit_width, plain: parsed.plain, cfg: cfg }
     run_stream(full, opts)
 }

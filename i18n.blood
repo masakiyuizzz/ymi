@@ -1,0 +1,95 @@
+/// 界面语言与中英双语文本辅助。
+namespace ymi_blood
+
+/// 支持的语言。
+@derive(Copy, Eq, Show)
+pub enum Lang { Zh, En }
+
+/// 解析语言代码或别名；未知值返回 None。
+pub fn parse_lang(s: str) -> Option<Lang> {
+    let low = ascii_lower(s.trim())
+    if low == "zh" || low == "zh-cn" || low == "zh_cn" || low == "cn" || low == "chinese" || low == "中文" { return .Some(Lang.Zh) }
+    if low == "en" || low == "en-us" || low == "en_us" || low == "english" || low == "英文" { return .Some(Lang.En) }
+    .None
+}
+
+/// 配置文件中使用的语言代码。
+pub fn lang_code(l: Lang) -> str {
+    match l {
+        .Zh => "zh",
+        .En => "en",
+    }
+}
+
+/// 语言自身的显示名称。
+pub fn lang_native_name(l: Lang) -> str {
+    match l {
+        .Zh => "中文",
+        .En => "English",
+    }
+}
+
+/// 按当前语言在中文与英文文本间选择。
+pub fn tr(lang: Lang, zh: str, en: str) -> str {
+    match lang {
+        .Zh => zh.clone(),
+        .En => en.clone(),
+    }
+}
+
+/// 将语言无关的加载错误代码转换为当前语言说明。
+pub fn load_error_text(lang: Lang, code: str) -> str {
+    if code == "io" { return tr(lang, "无法读取文件：路径不存在或没有读取权限", "Cannot read file: missing or permission denied") }
+    if code == "empty" { return tr(lang, "文件为空", "File is empty") }
+    if code == "unsupported" { return tr(lang, "暂不支持该图片格式", "Unsupported image format") }
+    if code == "pixel_limit" { return tr(lang, "图片尺寸过大，超出解码上限", "Image is too large to decode") }
+    if code == "malformed" { return tr(lang, "文件已损坏或不是受支持的图片", "File is corrupt or not a supported image") }
+    tr(lang, "无法解码图片", "Unable to decode image")
+}
+
+/// 选图目录打开失败的提示。
+pub fn picker_message_text(lang: Lang, code: u8) -> str {
+    if code == 1u8 { return tr(lang, "无法打开该目录", "Cannot open this directory") }
+    ""
+}
+
+/// 用户可见的协议徽标（随语言变化）。
+pub fn protocol_badge_lang(lang: Lang, p: Protocol) -> str {
+    if lang is .Zh { return protocol_badge(p) }
+    match p {
+        .Kitty => "Kitty",
+        .Iterm => "iTerm2",
+        .Sixel => "Sixel",
+        .Half => "Half",
+        .C256 => "256",
+        .C16 => "16",
+        .Ascii => "ASCII",
+    }
+}
+
+/// 配置路径：`~/.config/ym/ymi`。
+pub fn config_file_path(home: str) -> str {
+    if home.is_empty() { return ".config/ym/ymi" }
+    join_path(home, ".config/ym/ymi")
+}
+
+/// 缓存目录：`~/Pictures/ymi`。
+pub fn cache_dir_path(home: str) -> str {
+    if home.is_empty() { return "Pictures/ymi" }
+    join_path(home, "Pictures/ymi")
+}
+
+/// 时长文本（用于设置界面）。
+pub fn span_text(lang: Lang, secs: u64, zero_zh: str, zero_en: str) -> str {
+    if secs == 0u64 { return tr(lang, zero_zh, zero_en) }
+    if secs >= 86400u64 && secs % 86400u64 == 0u64 {
+        let d = secs / 86400u64
+        return tr(lang, "${d} 天", "${d} d")
+    }
+    if secs >= 3600u64 && secs % 3600u64 == 0u64 {
+        let h = secs / 3600u64
+        return tr(lang, "${h} 小时", "${h} h")
+    }
+    let m = std.num.max<u64>(1u64, secs / 60u64)
+    tr(lang, "${m} 分钟", "${m} min")
+}

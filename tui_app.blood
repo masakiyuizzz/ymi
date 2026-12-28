@@ -3,7 +3,7 @@ namespace ymi_blood
 
 /// 当前打开的弹窗。
 @derive(Copy, Eq, Show)
-pub enum ModalKind { None, Picker, Help }
+pub enum ModalKind { None, Picker, Help, Settings }
 
 /// 查看器应用状态。
 pub struct App {
@@ -33,15 +33,26 @@ pub struct App {
     overlay_sent_key: u64,
     overlay_live: bool,
     overlay_is_kitty: bool,
+    main_id: u32,
     picker_overlay_key: u64,
     picker_sent_key: u64,
     picker_live: bool,
+    picker_id: u32,
     drag_active: bool,
     drag_col: i32,
     drag_row: i32,
     home: str,
     quit: bool,
     mono_cells: bool,
+    lang: Lang,
+    cfg: Config,
+    settings_sel: u64,
+    settings_back: ModalKind,
+    settings_cleared: u64,
+    settings_show_cleared: bool,
+    settings_save_failed: bool,
+    cache_files: u64,
+    cache_bytes: u64,
 }
 
 fn app_new(cols: u16, rows: u16, override: Option<Protocol>, home: str) -> App {
@@ -72,16 +83,38 @@ fn app_new(cols: u16, rows: u16, override: Option<Protocol>, home: str) -> App {
         overlay_sent_key: 0u64,
         overlay_live: false,
         overlay_is_kitty: false,
+        main_id: 0u32,
         picker_overlay_key: 1u64,
         picker_sent_key: 0u64,
         picker_live: false,
+        picker_id: 0u32,
         drag_active: false,
         drag_col: 0i32,
         drag_row: 0i32,
         home: home.clone(),
         quit: false,
         mono_cells: false,
+        lang: Lang.Zh,
+        cfg: Config {},
+        settings_sel: 0u64,
+        settings_back: ModalKind.None,
+        settings_cleared: 0u64,
+        settings_show_cleared: false,
+        settings_save_failed: false,
+        cache_files: 0u64,
+        cache_bytes: 0u64,
     }
+}
+
+fn app_apply_config(mut app: App, cfg: Config) {
+    app.cfg = cfg
+    app.lang = cfg.lang
+}
+
+fn app_refresh_cache_stats(mut app: App) needs { std.sys.Fs } {
+    let st = cache_stats(cache_dir_path(app.home))
+    app.cache_files = st.0
+    app.cache_bytes = st.1
 }
 
 fn refresh_siblings(mut app: App) needs { std.sys.Fs } {
@@ -118,7 +151,7 @@ fn app_load_file(mut app: App, path: str, reset_vt: bool) needs { std.sys.Fs } {
         app.pixels = loaded.img.pixels
         true
     } catch {
-        LoadError.Io { path: _ } => { app.has_img = false; app.load_error = "无法读取文件：路径不存在或没有读取权限"; false },
+        LoadError.Io { path: _ } => { app.has_img = false; app.load_error = "io"; false },
         LoadError.Decode { path: _, reason } => { app.has_img = false; app.load_error = reason.clone(); false },
     }
     let _ = ok
@@ -166,7 +199,6 @@ fn app_open_picker(mut app: App, dir: str, select_path: str) needs { std.sys.Fs,
     let ok = picker_open_at(mut app.picker, dir, select_path)
     let _ = ok
     app.modal = ModalKind.Picker
-    app.overlay_key += 1u64
     app.picker_overlay_key += 1u64
     app.drag_active = false
 }
@@ -188,7 +220,6 @@ fn picker_activate(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
         return
     }
     app.modal = ModalKind.None
-    app.overlay_key += 1u64
     app.picker_overlay_key += 1u64
     app_load_file(mut app, path, true)
 }
@@ -215,9 +246,12 @@ fn viewer_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
     }
     if code == '?' || code == terminal.KEY_F1 {
         app.modal = ModalKind.Help
-        app.overlay_key += 1u64
         app.picker_overlay_key += 1u64
         app.drag_active = false
+        return
+    }
+    if code == 's' || code == 'S' {
+        app_open_settings(mut app)
         return
     }
     if code == 'n' { app_select_sibling(mut app, 1i64); return }
@@ -245,13 +279,16 @@ fn viewer_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
 
 fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, std.sys.Clock } {
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
+    if ctrl && (code == 's' || code == 'S') {
+        app_open_settings(mut app)
+        return
+    }
     if code == terminal.KEY_ESCAPE {
         if !app.picker.filter.is_empty() {
             picker_set_filter(mut app.picker, "")
             picker_preview_changed(mut app)
         } else {
             app.modal = ModalKind.None
-            app.overlay_key += 1u64
             app.picker_overlay_key += 1u64
         }
         return
@@ -294,7 +331,6 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
     }
     if code == terminal.KEY_TAB {
         app.modal = ModalKind.None
-        app.overlay_key += 1u64
         app.picker_overlay_key += 1u64
         return
     }
@@ -313,8 +349,75 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
 fn help_key(mut app: App, code: u32) {
     if code == terminal.KEY_ESCAPE || code == '?' || code == 'q' || code == terminal.KEY_ENTER {
         app.modal = ModalKind.None
-        app.overlay_key += 1u64
         app.picker_overlay_key += 1u64
+    }
+}
+
+fn app_open_settings(mut app: App) needs { std.sys.Fs } {
+    app.settings_back = app.modal
+    app.modal = ModalKind.Settings
+    app.settings_sel = 0u64
+    app.settings_cleared = 0u64
+    app.settings_show_cleared = false
+    app.settings_save_failed = false
+    app_refresh_cache_stats(mut app)
+    app.picker_overlay_key += 1u64
+    app.drag_active = false
+}
+
+fn app_settings_close(mut app: App) {
+    let back = app.settings_back
+    app.modal = back
+    app.settings_back = ModalKind.None
+    app.settings_show_cleared = false
+    if back is .Picker { app.picker_overlay_key += 1u64 }
+}
+
+fn settings_step(mut app: App, delta: i64) {
+    let n = 4i64
+    let next = (app.settings_sel.to_i64() + delta) % n
+    let bounded = if next < 0i64 { next + n } else { next }
+    app.settings_sel = bounded.to_u64()
+}
+
+fn settings_adjust(mut app: App, forward: bool) needs { std.sys.Fs, std.sys.Clock } {
+    let before_lang = app.cfg.lang
+    let before_ttl = app.cfg.cache_ttl_secs
+    let before_max = app.cfg.cache_max_bytes
+    let before_clean = app.cfg.cache_cleanup_secs
+    if app.settings_sel == 0u64 {
+        app.cfg.lang = if app.cfg.lang is .Zh { Lang.En } else { Lang.Zh }
+    } else if app.settings_sel == 1u64 {
+        app.cfg.cache_ttl_secs = cycle_option(app.cfg.cache_ttl_secs, TTL_OPTIONS, forward)
+    } else if app.settings_sel == 2u64 {
+        app.cfg.cache_max_bytes = cycle_option(app.cfg.cache_max_bytes, CACHE_MAX_OPTIONS, forward)
+    } else if app.settings_sel == 3u64 {
+        app.cfg.cache_cleanup_secs = cycle_option(app.cfg.cache_cleanup_secs, CLEANUP_OPTIONS, forward)
+    }
+    app.settings_show_cleared = false
+    app.settings_save_failed = !save_config(config_file_path(app.home), app.cfg)
+    app.lang = app.cfg.lang
+    let cache_changed = app.cfg.cache_ttl_secs != before_ttl || app.cfg.cache_max_bytes != before_max || app.cfg.cache_cleanup_secs != before_clean
+    if cache_changed || app.cfg.lang != before_lang {
+        if cache_changed {
+            let _ = cache_cleanup(cache_dir_path(app.home), app.cfg.cache_ttl_secs, app.cfg.cache_max_bytes, now_unix_secs())
+        }
+        app_refresh_cache_stats(mut app)
+    }
+}
+
+fn settings_key(mut app: App, code: u32) needs { std.sys.Fs, std.sys.Clock } {
+    if code == terminal.KEY_ESCAPE || code == 'q' { app_settings_close(mut app); return }
+    if code == terminal.KEY_UP { settings_step(mut app, -1i64); return }
+    if code == terminal.KEY_DOWN { settings_step(mut app, 1i64); return }
+    if code == terminal.KEY_LEFT { settings_adjust(mut app, false); return }
+    if code == terminal.KEY_RIGHT || code == terminal.KEY_ENTER || code == ' ' { settings_adjust(mut app, true); return }
+    if code == 'c' || code == 'C' {
+        app.settings_cleared = cache_clear(cache_dir_path(app.home))
+        app.settings_show_cleared = true
+        app.settings_save_failed = false
+        app_refresh_cache_stats(mut app)
+        return
     }
 }
 
@@ -322,14 +425,14 @@ fn picker_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
     let cols = app.cols
     let rows = app.rows
     if small_screen(cols, rows) {
-        if kind == terminal.MOUSE_PRESS { app.modal = ModalKind.None; app.overlay_key += 1u64; app.picker_overlay_key += 1u64 }
+        if kind == terminal.MOUSE_PRESS { app.modal = ModalKind.None; app.picker_overlay_key += 1u64 }
         return
     }
     let L = modal_layout(cols, rows)
     let m = L.modal
     let inside = col >= m.x.to_u32() && col < (m.x + m.w).to_u32() && row >= m.y.to_u32() && row < (m.y + m.h).to_u32()
     if !inside {
-        if kind == terminal.MOUSE_PRESS { app.modal = ModalKind.None; app.overlay_key += 1u64; app.picker_overlay_key += 1u64 }
+        if kind == terminal.MOUSE_PRESS { app.modal = ModalKind.None; app.picker_overlay_key += 1u64 }
         return
     }
     if kind == terminal.MOUSE_SCROLL_UP { picker_step(mut app.picker, -1i64); picker_preview_changed(mut app); return }
@@ -381,10 +484,19 @@ fn picker_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
 
 fn handle_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64) needs { std.sys.Fs, std.sys.Clock } {
     if app.modal is .Picker { picker_mouse(mut app, kind, button, col, row, now); return }
+    if app.modal is .Settings {
+        if kind == terminal.MOUSE_SCROLL_UP { settings_step(mut app, -1i64) }
+        else if kind == terminal.MOUSE_SCROLL_DOWN { settings_step(mut app, 1i64) }
+        else if kind == terminal.MOUSE_PRESS {
+            let m = settings_layout(app.cols, app.rows)
+            let inside = col >= m.x.to_u32() && col < (m.x + m.w).to_u32() && row >= m.y.to_u32() && row < (m.y + m.h).to_u32()
+            if !inside { app_settings_close(mut app) }
+        }
+        return
+    }
     if app.modal is .Help {
         if kind == terminal.MOUSE_PRESS || kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
             app.modal = ModalKind.None
-            app.overlay_key += 1u64
             app.picker_overlay_key += 1u64
         }
         return
@@ -432,7 +544,12 @@ fn handle_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
     if (code == 'c' && ctrl) || code == 3u32 { app.quit = true; return }
     if app.modal is .Picker { picker_key(mut app, code, mods, now); return }
-    if app.modal is .Help { help_key(mut app, code); return }
+    if app.modal is .Help {
+        if code == 's' || code == 'S' { app_open_settings(mut app); return }
+        help_key(mut app, code)
+        return
+    }
+    if app.modal is .Settings { settings_key(mut app, code); return }
     viewer_key(mut app, code, mods, now)
 }
 
@@ -455,9 +572,10 @@ fn handle_event(mut app: App, mut u: terminal.Screen, ev: terminal.Event, now: u
     }
 }
 
-fn sync_overlay(mut app: App, mut h: terminal.Host) -> bool needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+fn sync_overlay(mut app: App, mut h: terminal.Host) -> bool needs { terminal.HostSys, std.sys.Fs, std.os.Libc, std.os.ExitCleanup } {
     let out = std.bytes.Bytes.with_capacity(1024u64)
     let wrote = false
+    let cache_dir = cache_dir_path(app.home)
     if app.protocol is .Kitty && !small_screen(app.cols, app.rows) {
         let want_main = app.has_img && app.load_error.is_empty()
         let thumb_opt: Option<ui.tokens.Area> = Option.None
@@ -465,14 +583,14 @@ fn sync_overlay(mut app: App, mut h: terminal.Host) -> bool needs { terminal.Hos
         let want_picker = thumb_opt is .Some(_)
         let main_update = want_main && (!app.overlay_live || !app.overlay_is_kitty || app.overlay_sent_key != app.overlay_key)
         let picker_update = want_picker && (!app.picker_live || app.picker_sent_key != app.picker_overlay_key)
-        if !want_main && app.overlay_live {
-            if app.overlay_is_kitty {
-                kitty_delete(mut out, KITTY_IMAGE_ID)
-                wrote = true
-            }
+        if !want_main && app.main_id != 0u32 {
+            kitty_delete(mut out, app.main_id)
+            app.main_id = 0u32
+            wrote = true
         }
-        if !want_picker && app.picker_live {
-            kitty_delete(mut out, KITTY_PICKER_IMAGE_ID)
+        if !want_picker && app.picker_id != 0u32 {
+            kitty_delete(mut out, app.picker_id)
+            app.picker_id = 0u32
             wrote = true
         }
         if main_update {
@@ -480,24 +598,30 @@ fn sync_overlay(mut app: App, mut h: terminal.Host) -> bool needs { terminal.Hos
             let aw_px = av.w.to_u32() * app.cell_w
             let ah_px = av.h.to_u32() * app.cell_h
             let (bw, bh) = buffer_dims(aw_px, ah_px, 4_000_000u64)
-            let dim = if app.modal is .None { 1.0 } else { 0.42 }
             let ss = hq_ss(bw, bh, 3u32, 4_000_000u64)
-            let bufpx = render_pixels_hq(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, dim, ss)
-            kitty_delete(mut out, KITTY_IMAGE_ID)
+            let cf = cache_file_for(cache_dir, "tui-main", app.path, app.img_w, app.img_h, app.vt, bw, bh, "bg=0x0a0f15|checker=0|dim=1.0|ss=$ss")
+            let bufpx = render_cached(cf, app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, 1.0, ss, app.cfg.cache_max_bytes)
+            let new_id = if app.main_id == KITTY_IMAGE_ID { KITTY_IMAGE_ID_ALT } else { KITTY_IMAGE_ID }
             overlay_position(mut out, av.x, av.y)
-            kitty_transmit_rgba_z(mut out, bufpx, bw, bh, av.w, av.h, KITTY_IMAGE_ID, KITTY_UNDER_TEXT_Z)
+            kitty_transmit_rgba_z(mut out, bufpx, bw, bh, av.w, av.h, new_id, KITTY_UNDER_TEXT_Z)
             overlay_restore(mut out)
+            // 先显示新图层再删旧图层：终端处理期间旧图保持可见，避免闪白/空帧。
+            if app.main_id != 0u32 && app.main_id != new_id { kitty_delete(mut out, app.main_id) }
+            app.main_id = new_id
             wrote = true
         }
         if picker_update {
             if thumb_opt is .Some(tr) {
                 let (tbw, tbh) = buffer_dims(tr.w.to_u32() * app.cell_w, tr.h.to_u32() * app.cell_h, 2_000_000u64)
                 let ss = hq_ss(tbw, tbh, 4u32, 2_500_000u64)
-                let bufpx = render_pixels_hq(app.picker.preview_image.pixels, app.picker.preview_image.w, app.picker.preview_image.h, ViewTransform {}, tbw, tbh, 0x131b25, 0x1b2633, 8u32, 1.0, ss)
-                kitty_delete(mut out, KITTY_PICKER_IMAGE_ID)
+                let cf = cache_file_for(cache_dir, "tui-picker", app.picker.preview_path, app.picker.preview_image.w, app.picker.preview_image.h, ViewTransform {}, tbw, tbh, "bg=0x131b25|checker=8|dim=1.0|ss=$ss")
+                let bufpx = render_cached(cf, app.picker.preview_image.pixels, app.picker.preview_image.w, app.picker.preview_image.h, ViewTransform {}, tbw, tbh, 0x131b25, 0x1b2633, 8u32, 1.0, ss, app.cfg.cache_max_bytes)
+                let new_id = if app.picker_id == KITTY_PICKER_IMAGE_ID { KITTY_PICKER_IMAGE_ID_ALT } else { KITTY_PICKER_IMAGE_ID }
                 overlay_position(mut out, tr.x, tr.y)
-                kitty_transmit_rgba_z(mut out, bufpx, tbw, tbh, tr.w, tr.h, KITTY_PICKER_IMAGE_ID, 0i32)
+                kitty_transmit_rgba_z(mut out, bufpx, tbw, tbh, tr.w, tr.h, new_id, 0i32)
                 overlay_restore(mut out)
+                if app.picker_id != 0u32 && app.picker_id != new_id { kitty_delete(mut out, app.picker_id) }
+                app.picker_id = new_id
                 wrote = true
             }
         }
@@ -521,18 +645,22 @@ fn sync_overlay(mut app: App, mut h: terminal.Host) -> bool needs { terminal.Hos
         return true
     }
     // 非 Kitty 或极小终端：先清理可能残留的 Kitty 覆盖层。
-    if app.overlay_live && app.overlay_is_kitty {
-        kitty_delete(mut out, KITTY_IMAGE_ID)
+    if app.main_id != 0u32 {
+        kitty_delete(mut out, app.main_id)
+        app.main_id = 0u32
         wrote = true
+    }
+    if app.overlay_live && app.overlay_is_kitty {
         app.overlay_live = false
         app.overlay_sent_key = 0u64
         app.overlay_is_kitty = false
     }
-    if app.picker_live {
-        kitty_delete(mut out, KITTY_PICKER_IMAGE_ID)
-        wrote = true
+    if app.picker_live || app.picker_id != 0u32 {
+        if app.picker_id != 0u32 { kitty_delete(mut out, app.picker_id) }
+        app.picker_id = 0u32
         app.picker_live = false
         app.picker_sent_key = 0u64
+        wrote = true
     }
     let want = app.modal is .None && app.has_img && app.load_error.is_empty() && (app.protocol is .Sixel || app.protocol is .Iterm) && !small_screen(app.cols, app.rows)
     if !want {
@@ -549,12 +677,14 @@ fn sync_overlay(mut app: App, mut h: terminal.Host) -> bool needs { terminal.Hos
         if app.protocol is .Sixel {
             let (bw, bh) = buffer_dims(aw_px, ah_px, 1_500_000u64)
             let ss = hq_ss(bw, bh, 2u32, 1_200_000u64)
-            let bufpx = render_pixels_hq(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, 1.0, ss)
+            let cf = cache_file_for(cache_dir, "tui-sixel", app.path, app.img_w, app.img_h, app.vt, bw, bh, "bg=0x0a0f15|checker=0|dim=1.0|ss=$ss")
+            let bufpx = render_cached(cf, app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, 1.0, ss, app.cfg.cache_max_bytes)
             sixel_overlay(mut out, bufpx, bw, bh, av.x, av.y)
         } else {
             let (bw, bh) = buffer_dims(aw_px, ah_px, 4_000_000u64)
             let ss = hq_ss(bw, bh, 2u32, 2_500_000u64)
-            let bufpx = render_pixels_hq(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, 1.0, ss)
+            let cf = cache_file_for(cache_dir, "tui-iterm", app.path, app.img_w, app.img_h, app.vt, bw, bh, "bg=0x0a0f15|checker=0|dim=1.0|ss=$ss")
+            let bufpx = render_cached(cf, app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, 1.0, ss, app.cfg.cache_max_bytes)
             let png = try { encode_png(move bufpx, bw, bh)? } catch {
                 image.Error.Malformed => return false,
                 image.Error.Unsupported => return false,
@@ -574,12 +704,12 @@ fn sync_overlay(mut app: App, mut h: terminal.Host) -> bool needs { terminal.Hos
 }
 
 /// 交互式 TUI 入口：打开宿主、探测图形协议并运行事件循环。
-pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plain: bool) -> u8
+pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plain: bool, cfg: Config) -> u8
     needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     let h = terminal.Host.open_options(terminal.HostOptions { mouse: true, kitty: true, probes: true, inline: 0 })
     if !h.is_tty() {
         let _ = terminal.Host.close(move h)
-        print_error(plain, "需要交互式终端", "无法打开 TUI 界面", "请在终端中运行，或使用 ymi <图片> 流式输出")
+        print_error(cfg.lang, plain, tr(cfg.lang, "需要交互式终端", "Interactive terminal required"), tr(cfg.lang, "无法打开 TUI 界面", "Cannot open the TUI"), tr(cfg.lang, "请在终端中运行，或使用 ymi <图片> 流式输出", "Run in a terminal or use ymi <image> for streaming output"))
         return 1u8
     }
     let ws0 = h.size()
@@ -608,6 +738,7 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
     let metrics1 = metrics_from_host(ws1, metrics0)
     let home = std.sys.Env.var("HOME") ?? ""
     let app = app_new(u.cols, u.rows, protocol, home)
+    app_apply_config(mut app, cfg)
     app.cell_w = metrics1.cell_w
     app.cell_h = metrics1.cell_h
     app.protocol = match protocol { .Some(p) => p, .None => auto_protocol(u.caps, true, env_kitty_hint(), env_iterm_hint()) }
@@ -620,17 +751,24 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
         app.dir = dir.clone()
         let _ = picker_open_at(mut app.picker, dir, "")
         app.modal = ModalKind.Picker
-        app.overlay_key += 1u64
         app.picker_overlay_key += 1u64
     }
     let rev = 1u64
     let buf: [u8; 4096] = [0; 4096]
+    let cache_dir = cache_dir_path(home)
+    let _ = cache_auto_clean(cache_dir, app.cfg.cache_ttl_secs, app.cfg.cache_max_bytes, app.cfg.cache_cleanup_secs, now_unix_secs())
+    let next_cleanup_check = std.perf.now_ns() + 60_000_000_000u64
     while !app.quit {
         draw_frame(mut app, mut u)
         let nbytes = u.present(rev)
         if !h.show(mut u, nbytes) { break }
         if !sync_overlay(mut app, mut h) { break }
-        let deadline = u.wait_deadline(0u64)
+        let loop_now = std.perf.now_ns()
+        if loop_now >= next_cleanup_check {
+            let _ = cache_auto_clean(cache_dir, app.cfg.cache_ttl_secs, app.cfg.cache_max_bytes, app.cfg.cache_cleanup_secs, now_unix_secs())
+            next_cleanup_check = loop_now + 60_000_000_000u64
+        }
+        let deadline = u.wait_deadline(loop_now + 60_000_000_000u64)
         let got = h.read(deadline, mut buf)
         if got < 0i64 { break }
         let now = std.perf.now_ns()
@@ -673,14 +811,17 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
         }
         rev += 1u64
     }
-    if app.overlay_live || app.picker_live {
+    if app.main_id != 0u32 || app.picker_id != 0u32 {
         let out = std.bytes.Bytes.with_capacity(32u64)
-        kitty_delete(mut out, KITTY_IMAGE_ID)
-        kitty_delete(mut out, KITTY_PICKER_IMAGE_ID)
+        if app.main_id != 0u32 { kitty_delete(mut out, app.main_id) }
+        if app.picker_id != 0u32 { kitty_delete(mut out, app.picker_id) }
         let _ = h.write(out.view_of())
-        app.overlay_live = false
-        app.picker_live = false
     }
+    app.main_id = 0u32
+    app.picker_id = 0u32
+    app.overlay_live = false
+    app.overlay_is_kitty = false
+    app.picker_live = false
     let hc = terminal.Host.close(move h)
     if hc != 0 { return 1u8 }
     0u8

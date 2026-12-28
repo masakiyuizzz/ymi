@@ -100,7 +100,7 @@ test "图形覆盖协议不绘制半块回退" {
 test "错误状态显示原因与路径" {
     let app = test_app_loaded(100u16, 30u16)
     app.has_img = false
-    app.load_error = "暂不支持该图片格式"
+    app.load_error = "unsupported"
     app.path = "/home/tester/pics/broken.png"
     app.protocol = Protocol.Half
     let u = test_screen(100u16, 30u16)
@@ -226,4 +226,52 @@ test "属性合并与调色板压暗" {
     let d = palette_dim(c)
     assert d.base < c.base && d.text < c.text && d.shadow == c.shadow
     assert darken_hex(0xffffff, 0.5) == 0x808080u32
+}
+
+test "设置弹窗中英双语与缓存信息" {
+    let app = test_app_loaded(100u16, 30u16)
+    app.protocol = Protocol.Kitty
+    app.modal = ModalKind.Settings
+    app.lang = Lang.En
+    app.cfg = Config { lang: Lang.En, cache_ttl_secs: 604800u64, cache_max_bytes: 268435456u64, cache_cleanup_secs: 86400u64 }
+    app.cache_files = 3u64
+    app.cache_bytes = 1048576u64
+    app.settings_show_cleared = true
+    app.settings_cleared = 2u64
+    let u = test_screen(100u16, 30u16)
+    draw_frame(mut app, mut u)
+    let en = screen_all(u)
+    assert en.contains("Settings") && en.contains("Language")
+    assert en.contains("Cache retention") && en.contains("Cache limit") && en.contains("Auto cleanup")
+    assert en.contains("English") && en.contains("7 d") && en.contains("256.0 MB") && en.contains("1 d")
+    assert en.contains("~/.config/ym/ymi") && en.contains("~/Pictures/ymi")
+    assert en.contains("3 files") && en.contains("Removed 2 cache files")
+    assert en.contains("Select") && en.contains("Clear cache")
+    // 切换为中文后同一设置内容实时变化。
+    app.lang = Lang.Zh
+    app.cfg.lang = Lang.Zh
+    draw_frame(mut app, mut u)
+    let zh = screen_all(u)
+    assert zh.contains("设置") && zh.contains("语言")
+    assert zh.contains("缓存保存时间") && zh.contains("缓存上限") && zh.contains("自动清理周期")
+    assert zh.contains("中文") && zh.contains("7 天") && zh.contains("256.0 MB") && zh.contains("1 天")
+    assert zh.contains("已清理 2 个缓存文件") && zh.contains("清理缓存")
+    assert !zh.contains("Cache retention")
+}
+
+test "错误信息与界面语言一致" {
+    let app = test_app_loaded(100u16, 30u16)
+    app.has_img = false
+    app.load_error = "unsupported"
+    app.lang = Lang.En
+    let u = test_screen(100u16, 30u16)
+    draw_frame(mut app, mut u)
+    let en = screen_all(u)
+    assert en.contains("Terminal image viewer") && en.contains("Cannot display image")
+    assert en.contains("Unsupported image format") && en.contains("Image not loaded")
+    app.lang = Lang.Zh
+    draw_frame(mut app, mut u)
+    let zh = screen_all(u)
+    assert zh.contains("终端图片查看器") && zh.contains("无法显示图片")
+    assert zh.contains("暂不支持该图片格式") && zh.contains("图片未载入")
 }

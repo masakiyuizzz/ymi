@@ -22,7 +22,7 @@ pub struct PickerState {
     parent_hover: i64,
     last_click_row: i64,
     last_click_ns: u64,
-    message: str,
+    message_code: u8,
     preview_is_dir: bool,
     preview_path: str,
     preview_loaded: bool,
@@ -49,7 +49,7 @@ pub fn picker_new() -> PickerState {
         parent_hover: -1i64,
         last_click_row: -1i64,
         last_click_ns: 0u64,
-        message: "",
+        message_code: 0u8,
         preview_is_dir: false,
         preview_path: "",
         preview_loaded: false,
@@ -174,7 +174,7 @@ pub fn picker_load_preview(mut p: PickerState) needs { std.sys.Fs, std.sys.Clock
         p.preview_modified = modified_text(st.modified)
     }
     let loaded = try { load_image_file(path)? } catch {
-        LoadError.Io { path: _ } => { p.preview_failed = true; p.preview_reason = "无法读取文件"; return },
+        LoadError.Io { path: _ } => { p.preview_failed = true; p.preview_reason = "io"; return },
         LoadError.Decode { path: _, reason } => { p.preview_failed = true; p.preview_reason = reason.clone(); return },
     }
     p.preview_loaded = true
@@ -204,15 +204,15 @@ fn picker_build_view(mut p: PickerState) {
 pub fn picker_load_dir(mut p: PickerState, dir: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let exists = path_kind(dir)
     if exists is .None {
-        p.message = "无法打开该目录"
+        p.message_code = 1u8
         return false
     }
     let kind = exists ?? std.sys.FileKind.Other
     if !(kind is .Dir) {
-        p.message = "无法打开该目录"
+        p.message_code = 1u8
         return false
     }
-    p.message = ""
+    p.message_code = 0u8
     p.cwd = dir.clone()
     p.filter = ""
     p.all = list_dir_items(dir)

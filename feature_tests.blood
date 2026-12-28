@@ -1,0 +1,139 @@
+/// 双语、配置与磁盘缓存测试。
+namespace ymi_blood
+
+priv fn reset_test_dir(dir: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+test "双语文本、配置工具与路径" {
+    assert parse_lang("zh") == .Some(Lang.Zh)
+    assert parse_lang("zh-CN") == .Some(Lang.Zh)
+    assert parse_lang("EN") == .Some(Lang.En)
+    assert parse_lang("english") == .Some(Lang.En)
+    assert parse_lang("中文") == .Some(Lang.Zh)
+    assert parse_lang("fr").is_none()
+    assert lang_code(Lang.En) == "en" && lang_native_name(Lang.Zh) == "中文"
+    assert tr(Lang.Zh, "你好", "Hello") == "你好"
+    assert tr(Lang.En, "你好", "Hello") == "Hello"
+    assert load_error_text(Lang.En, "unsupported") == "Unsupported image format"
+    assert load_error_text(Lang.Zh, "pixel_limit").contains("尺寸过大")
+    assert picker_message_text(Lang.En, 1u8) == "Cannot open this directory"
+    assert protocol_badge_lang(Lang.Zh, Protocol.C256) == "256 色"
+    assert protocol_badge_lang(Lang.En, Protocol.C256) == "256"
+    assert config_file_path("/Users/me") == "/Users/me/.config/ym/ymi"
+    assert cache_dir_path("/Users/me") == "/Users/me/Pictures/ymi"
+    assert span_text(Lang.En, 604800u64, "永久", "Never") == "7 d"
+    assert span_text(Lang.Zh, 0u64, "永久", "Never") == "永久"
+    assert span_text(Lang.En, 0u64, "关闭", "Off") == "Off"
+    assert cache_limit_text(Lang.Zh, 0u64) == "不限制"
+    assert cache_limit_text(Lang.En, 268435456u64) == "256.0 MB"
+    assert cycle_option(268435456u64, CACHE_MAX_OPTIONS, true) == 536870912u64
+    assert cycle_option(0u64, CACHE_MAX_OPTIONS, true) == 67108864u64
+    assert cycle_option(123u64, TTL_OPTIONS, false) == 0u64
+}
+
+test "配置文件保存、读取与非法值回退" {
+    provide { std.sys.SystemFs } {
+        let base = "/tmp/ymi_blood_test_config"
+        reset_test_dir(base)
+        let path = join_path(base, "ym/config")
+        let cfg = Config { lang: Lang.En, cache_ttl_secs: 3600u64, cache_max_bytes: 67108864u64, cache_cleanup_secs: 21600u64 }
+        assert save_config(path, cfg)
+        let back = load_config(path)
+        assert back.lang is .En && back.cache_ttl_secs == 3600u64
+        assert back.cache_max_bytes == 67108864u64 && back.cache_cleanup_secs == 21600u64
+        let raw = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        assert raw.contains("language=en") && raw.contains("cache_ttl_hours=1")
+        assert raw.contains("cache_max_mb=64") && raw.contains("cache_cleanup_hours=6")
+        try { std.sys.write_text(path, "language=xx\ncache_ttl_hours=oops\ncache_max_mb=999999999\n")? } catch { std.sys.IoError { .. } => assert false }
+        let fallback = load_config(path)
+        assert fallback.lang is .Zh && fallback.cache_ttl_secs == 604800u64
+        assert fallback.cache_max_bytes == 268435456u64 && fallback.cache_cleanup_secs == 86400u64
+        let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+test "设置项调整后立即保存配置" {
+    provide { std.sys.Host } {
+        let base = "/tmp/ymi_blood_test_settings"
+        reset_test_dir(base)
+        let app = app_new(100u16, 30u16, .None, base)
+        app_open_settings(mut app)
+        assert app.modal is ModalKind.Settings
+        // 语言：中文 -> English 并写入配置。
+        settings_adjust(mut app, true)
+        assert app.lang is .En && app.cfg.lang is .En
+        let persisted = load_config(config_file_path(base))
+        assert persisted.lang is .En
+        // 依次保存时间、上限、自动清理周期。
+        settings_step(mut app, 1i64)
+        settings_adjust(mut app, true)
+        assert app.cfg.cache_ttl_secs == 2592000u64
+        settings_step(mut app, 1i64)
+        settings_adjust(mut app, true)
+        assert app.cfg.cache_max_bytes == 536870912u64
+        settings_step(mut app, 1i64)
+        settings_adjust(mut app, true)
+        assert app.cfg.cache_cleanup_secs == 604800u64
+        let saved2 = load_config(config_file_path(base))
+        assert saved2.cache_ttl_secs == 2592000u64 && saved2.cache_max_bytes == 536870912u64
+        assert saved2.cache_cleanup_secs == 604800u64 && saved2.lang is .En
+        settings_adjust(mut app, true)
+        assert app.cfg.cache_cleanup_secs == 0u64
+        app_settings_close(mut app)
+        assert app.modal is ModalKind.None
+        let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+test "磁盘缓存读写、上限淘汰、过期与自动清理" {
+    provide { std.sys.SystemFs } {
+        let base = "/tmp/ymi_blood_test_cache"
+        reset_test_dir(base)
+        let src: Vec<u8> = [255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]
+        let vt = ViewTransform {}
+        let f1 = join_path(base, "first.ymc")
+        let f2 = join_path(base, "second.ymc")
+        assert cache_load_rgba(f1, 2u32, 2u32).is_none()
+        let buf = render_cached(f1, src, 2u32, 2u32, vt, 2u32, 2u32, 0u32, 0u32, 0u32, 1.0, 1u32, 0u64)
+        assert buf.len() == 16u64
+        let cached = cache_load_rgba(f1, 2u32, 2u32)
+        assert cached is .Some(_)
+        let back = cached ?? []
+        assert back.len() == 16u64 && back[0] == 255u8 && back[7] == 255u8
+        assert !cache_store_rgba(f1, buf, 2u32, 2u32, 1u64)
+        let st = cache_stats(base)
+        assert st.0 == 1u64 && st.1 == 32u64
+        // 第二个缓存文件写入后按上限 32 字节只保留一份。
+        assert cache_store_rgba(f2, buf, 2u32, 2u32, 0u64)
+        let st2 = cache_stats(base)
+        assert st2.0 == 2u64 && st2.1 == 64u64
+        assert cache_cleanup(base, 0u64, 32u64, 4_000_000_000u64)
+        let st3 = cache_stats(base)
+        assert st3.0 == 1u64 && st3.1 == 32u64
+        // 损坏的缓存文件应被拒绝并按未命中处理。
+        try { std.sys.write_text(f1, "not-a-cache")? } catch { std.sys.IoError { .. } => assert false }
+        assert cache_load_rgba(f1, 2u32, 2u32).is_none()
+        // 自动清理 marker：周期内不重复清理，到期后执行。
+        let _ = cache_clear(base)
+        assert cache_stats(base).0 == 0u64
+        assert cache_store_rgba(f1, buf, 2u32, 2u32, 0u64)
+        let now = 4_000_000_000u64
+        assert cache_auto_clean(base, 0u64, 0u64, 3600u64, now)
+        assert !cache_auto_clean(base, 0u64, 0u64, 3600u64, now + 10u64)
+        assert cache_auto_clean(base, 0u64, 0u64, 3600u64, now + 4000u64)
+        // TTL 过期清理；目录中的非缓存文件不受影响。
+        try { std.sys.write_text(join_path(base, "keep.txt"), "keep")? } catch { std.sys.IoError { .. } => assert false }
+        assert cache_cleanup(base, 60u64, 0u64, now + 1000u64)
+        assert cache_stats(base).0 == 0u64
+        assert (try { std.sys.Fs.exists(join_path(base, "keep.txt"))? } catch { std.sys.IoError { .. } => false })
+        // 渲染缓存键随变换与输出尺寸变化。
+        let vt2 = rotate_view(vt, 90i32)
+        let k1 = cache_file_for(base, "tui-main", "/tmp/source.png", 100u32, 80u32, vt, 50u32, 40u32, "x")
+        let k2 = cache_file_for(base, "tui-main", "/tmp/source.png", 100u32, 80u32, vt2, 50u32, 40u32, "x")
+        let k3 = cache_file_for(base, "tui-main", "/tmp/source.png", 100u32, 80u32, vt, 51u32, 40u32, "x")
+        assert k1 != k2 && k1 != k3
+        let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}

@@ -1,0 +1,229 @@
+/// 磁盘渲染缓存：RGBA 像素帧、容量/过期清理与自动清理标记。
+namespace ymi_blood
+
+pub const CACHE_FORMAT_VERSION: u8 = 1u8
+pub const CACHE_MAGIC: str = "YMIC"
+pub const CACHE_HEADER_BYTES: u64 = 16u64
+pub const CACHE_EXT: str = ".ymc"
+pub const CACHE_CLEAN_MARKER: str = ".last_cleanup"
+
+struct CacheEntry {
+    path: str,
+    size: u64,
+    mtime: u64,
+    mtime_ns: i64,
+}
+
+fn read_u32_le(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) | (b[at + 2u64].to_u32() << 16u32) | (b[at + 3u64].to_u32() << 24u32)
+}
+
+fn cache_header(w: u32, h: u32) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(CACHE_HEADER_BYTES)
+    out.push(89u8)
+    out.push(77u8)
+    out.push(73u8)
+    out.push(67u8)
+    out.push(CACHE_FORMAT_VERSION)
+    out.push(0u8)
+    out.push(0u8)
+    out.push(0u8)
+    out.push((w & 255u32).to_u8())
+    out.push(((w >> 8u32) & 255u32).to_u8())
+    out.push(((w >> 16u32) & 255u32).to_u8())
+    out.push(((w >> 24u32) & 255u32).to_u8())
+    out.push((h & 255u32).to_u8())
+    out.push(((h >> 8u32) & 255u32).to_u8())
+    out.push(((h >> 16u32) & 255u32).to_u8())
+    out.push(((h >> 24u32) & 255u32).to_u8())
+    out
+}
+
+/// 源图身份（路径、大小、纳秒修改时间、inode），原图变化时使缓存键失效。
+pub fn cache_source_stamp(path: str) -> str needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.lstat(path)?
+        "${path}|${st.len}|${st.modified.ns}|${st.inode}"
+    } catch {
+        std.sys.IoError { .. } => path.clone(),
+    }
+}
+
+/// 为一次渲染生成缓存文件路径。
+pub fn cache_file_for(
+    cache_dir: str, kind: str, source_path: str, sw: u32, sh: u32,
+    vt: ViewTransform, out_w: u32, out_h: u32, extra: str,
+) -> str needs { std.sys.Fs } {
+    let src = cache_source_stamp(source_path)
+    let desc = "v${CACHE_FORMAT_VERSION}|$kind|$src|${sw}x${sh}|${vt.zoom}|${vt.rotation}|${vt.mirror_h}|${vt.mirror_v}|${vt.pan_x}|${vt.pan_y}|${out_w}x${out_h}|$extra"
+    let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(desc)))
+    join_path(cache_dir, "$digest$CACHE_EXT")
+}
+
+/// 读取缓存 RGBA；文件缺失、损坏、尺寸或头部不匹配时返回 None。
+pub fn cache_load_rgba(path: str, w: u32, h: u32) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let pixels = w.to_u64() * h.to_u64() * 4u64
+    let expected = CACHE_HEADER_BYTES + pixels
+    let st = try { std.sys.Fs.stat(path)? } catch { std.sys.IoError { .. } => return .None }
+    if st.kind != .File || st.len != expected { return .None }
+    let data = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => return .None }
+    if data.len() != expected { return .None }
+    if data[0] != 89u8 || data[1] != 77u8 || data[2] != 73u8 || data[3] != 67u8 { return .None }
+    if data[4] != CACHE_FORMAT_VERSION || read_u32_le(data, 8u64) != w || read_u32_le(data, 12u64) != h { return .None }
+    // 命中后刷新修改时间，配合按时间淘汰的 LRU 近似。
+    let _ = try { std.sys.Fs.set_times(path, std.sys.FileTime.Omit, std.sys.FileTime.Now)?; true } catch { std.sys.IoError { .. } => false }
+    .Some(data[16u64..data.len()].to_vec())
+}
+
+/// 原子写入缓存 RGBA；超过单文件上限（max_bytes > 0）时跳过。
+pub fn cache_store_rgba(path: str, pixels: [u8], w: u32, h: u32, max_bytes: u64) -> bool needs { std.sys.Fs } {
+    let expected = w.to_u64() * h.to_u64() * 4u64
+    if pixels.len() != expected { return false }
+    let total = CACHE_HEADER_BYTES + expected
+    if max_bytes > 0u64 && total > max_bytes { return false }
+    let parent = parent_dir(path)
+    let out = std.bytes.Bytes.with_capacity(total)
+    out.push_bytes(cache_header(w, h).view_of())
+    out.push_bytes(pixels)
+    let payload = std.bytes.Bytes.into_vec(move out)
+    try {
+        if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+        std.sys.Fs.write_atomic(path, payload.view_of())?
+        if max_bytes > 0u64 && !parent.is_empty() { cache_enforce_limit(parent, max_bytes) }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// 带磁盘缓存的超采样渲染：命中直接返回像素，未命中渲染后尽量写回。
+pub fn render_cached(
+    cache_file: str, src: [u8], sw: u32, sh: u32, vt: ViewTransform,
+    out_w: u32, out_h: u32, bg_a: u32, bg_b: u32, checker: u32, dim: f64, ss: u32, max_bytes: u64,
+) -> Vec<u8> needs { std.sys.Fs } {
+    if !cache_file.is_empty() {
+        if cache_load_rgba(cache_file, out_w, out_h) is .Some(v) { return v }
+    }
+    let buf = render_pixels_hq(src, sw, sh, vt, out_w, out_h, bg_a, bg_b, checker, dim, ss)
+    if !cache_file.is_empty() {
+        let _ = cache_store_rgba(cache_file, buf.view_of(), out_w, out_h, max_bytes)
+    }
+    buf
+}
+
+fn cmp_cache_entry(a: CacheEntry, b: CacheEntry) -> Ordering {
+    if a.mtime_ns < b.mtime_ns { return .Less }
+    if a.mtime_ns > b.mtime_ns { return .Greater }
+    if a.path < b.path { return .Less }
+    if a.path > b.path { return .Greater }
+    .Equal
+}
+
+fn cache_entries(dir: str) -> Vec<CacheEntry> needs { std.sys.Fs } {
+    let out = Vec.with_capacity<CacheEntry>(32u64)
+    let listed = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return out }
+    for ent in listed {
+        let name = ent.name.clone()
+        if !name.ends_with(CACHE_EXT) { continue }
+        let path = join_path(dir, name)
+        let st = try { std.sys.Fs.lstat(path)? } catch { std.sys.IoError { .. } => continue }
+        if st.kind != .File { continue }
+        let mtime = if st.modified.ns > 0i64 { (st.modified.ns / 1_000_000_000i64).to_u64() } else { 0u64 }
+        out.push(CacheEntry { path, size: st.len, mtime, mtime_ns: st.modified.ns })
+    }
+    out
+}
+
+/// 缓存目录中 `.ymc` 文件数量与总字节数。
+pub fn cache_stats(dir: str) -> (u64, u64) needs { std.sys.Fs } {
+    let entries = cache_entries(dir)
+    let total = 0u64
+    for e in entries { total += e.size }
+    (entries.len(), total)
+}
+
+fn write_clean_marker(dir: str, now_secs: u64) needs { std.sys.Fs } {
+    let path = join_path(dir, CACHE_CLEAN_MARKER)
+    let _ = try { std.sys.Fs.write_atomic(path, std.bytes.of_str("$now_secs"))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// 将缓存总量压到上限以内（删除修改时间最早的文件，不写清理标记）。
+fn cache_enforce_limit(dir: str, max_bytes: u64) needs { std.sys.Fs } {
+    if max_bytes == 0u64 { return }
+    let entries = cache_entries(dir)
+    entries.sort_by { a, b => cmp_cache_entry(a, b) }
+    let total = 0u64
+    for e in entries { total += e.size }
+    if total <= max_bytes { return }
+    let i = 0u64
+    while i < entries.len() && total > max_bytes {
+        let _ = try { std.sys.Fs.remove(entries[i].path)?; true } catch { std.sys.IoError { .. } => false }
+        total -= entries[i].size
+        i += 1u64
+    }
+}
+
+/// 按保存时间（ttl）与总上限（max_bytes，0=不限制）清理缓存，并记录清理时间。
+pub fn cache_cleanup(dir: str, ttl_secs: u64, max_bytes: u64, now_secs: u64) -> bool needs { std.sys.Fs } {
+    let is_dir = try { std.sys.Fs.stat(dir)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+    if !is_dir { return false }
+    let entries = cache_entries(dir)
+    let kept = Vec.with_capacity<CacheEntry>(entries.len())
+    for e in entries {
+        let expired = ttl_secs > 0u64 && now_secs > e.mtime && (now_secs - e.mtime) > ttl_secs
+        if expired {
+            let _ = try { std.sys.Fs.remove(e.path)?; true } catch { std.sys.IoError { .. } => false }
+        } else {
+            kept.push(CacheEntry { path: e.path.clone(), size: e.size, mtime: e.mtime, mtime_ns: e.mtime_ns })
+        }
+    }
+    kept.sort_by { a, b => cmp_cache_entry(a, b) }
+    let total = 0u64
+    for e in kept { total += e.size }
+    if max_bytes > 0u64 && total > max_bytes {
+        let i = 0u64
+        while i < kept.len() && total > max_bytes {
+            let _ = try { std.sys.Fs.remove(kept[i].path)?; true } catch { std.sys.IoError { .. } => false }
+            total -= kept[i].size
+            i += 1u64
+        }
+    }
+    write_clean_marker(dir, now_secs)
+    true
+}
+
+/// 到自动清理周期时执行清理；marker 记录上次清理时间，0 周期表示关闭。
+pub fn cache_auto_clean(dir: str, ttl_secs: u64, max_bytes: u64, interval_secs: u64, now_secs: u64) -> bool needs { std.sys.Fs } {
+    if interval_secs == 0u64 { return false }
+    let marker = join_path(dir, CACHE_CLEAN_MARKER)
+    let last_secs = try {
+        let raw = std.sys.Fs.read_text(marker)?
+        std.num.parse_u64(raw.trim())?
+    } catch {
+        std.sys.IoError { .. } => 0u64,
+        std.Malformed { .. } => 0u64,
+        std.Overflow { .. } => 0u64,
+    }
+    if last_secs > 0u64 && now_secs >= last_secs && now_secs - last_secs < interval_secs { return false }
+    cache_cleanup(dir, ttl_secs, max_bytes, now_secs)
+}
+
+/// 立即清空 `.ymc` 缓存文件（不触碰目录中的其他文件），返回删除数量。
+pub fn cache_clear(dir: str) -> u64 needs { std.sys.Fs } {
+    let entries = cache_entries(dir)
+    let removed = 0u64
+    for e in entries {
+        let ok = try { std.sys.Fs.remove(e.path)?; true } catch { std.sys.IoError { .. } => false }
+        if ok { removed += 1u64 }
+    }
+    let marker = join_path(dir, CACHE_CLEAN_MARKER)
+    let _ = try { std.sys.Fs.remove(marker)?; true } catch { std.sys.IoError { .. } => false }
+    removed
+}
+
+/// 当前 Unix 秒时间戳（供清理逻辑使用）。
+pub fn now_unix_secs() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns <= 0i64 { return 0u64 }
+    (ns / 1_000_000_000i64).to_u64()
+}

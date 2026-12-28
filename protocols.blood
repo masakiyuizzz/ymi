@@ -100,8 +100,12 @@ priv fn auto_protocol(caps: terminal.Caps, tty_out: bool, kitty_env: bool, iterm
 
 /// Kitty 图像编号（TUI 覆盖层使用）。
 pub const KITTY_IMAGE_ID: u32 = 42001
+/// Kitty 主图备用编号（双缓冲：先发送新图层，再删除旧图层，避免屏闪）。
+pub const KITTY_IMAGE_ID_ALT: u32 = 42011
 /// Kitty 选图弹窗预览图编号（与主预览同时存在）。
 pub const KITTY_PICKER_IMAGE_ID: u32 = 42003
+/// Kitty 选图预览备用编号（双缓冲无闪切换）。
+pub const KITTY_PICKER_IMAGE_ID_ALT: u32 = 42013
 /// 绘制在所有单元格（含非默认背景）之下的 z-index，用于在弹窗下方保留高精度主预览。
 pub const KITTY_UNDER_TEXT_Z: i32 = -1073741825
 /// 单个 Kitty APC 块携带的 base64 字符数上限。

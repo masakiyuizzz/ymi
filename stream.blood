@@ -2,7 +2,6 @@
 namespace ymi_blood
 
 /// 流式输出选项。
-@derive(Copy)
 pub struct StreamOptions {
     protocol: Option<Protocol> = .None
     max_cols: u32 = 0
@@ -10,6 +9,8 @@ pub struct StreamOptions {
     align: u8 = 0
     fit_width: bool = false
     plain: bool = false
+    cfg: Config = Config {}
+    cache_dir: str = "",
 }
 
 /// 水平对齐方式。
@@ -30,6 +31,7 @@ pub struct LoadedImage {
     file_size: u64
     channels: u8
     has_alpha: bool,
+    path: str = "",
 }
 
 /// 图片格式的展示名称。
@@ -45,31 +47,22 @@ pub fn format_name(f: image.Format) -> str {
     }
 }
 
-/// 解码错误的中文说明。
-fn decode_reason(e: image.Error) -> str {
-    match e {
-        .Malformed => "文件已损坏或不是受支持的图片",
-        .Unsupported => "暂不支持该图片格式",
-        .PixelLimit { w: _, h: _ } => "图片尺寸过大，超出解码上限",
-    }
-}
-
 /// 读取并解码图片文件。
 pub fn load_image_file(path: str) -> LoadedImage needs { std.sys.Fs } fails { LoadError } {
     let bytes = try { std.sys.Fs.read(path)? } catch {
         std.sys.IoError { .. } => fail LoadError.Io { path: path.clone() },
     }
-    if bytes.is_empty() { fail LoadError.Decode { path: path.clone(), reason: "文件为空" } }
+    if bytes.is_empty() { fail LoadError.Decode { path: path.clone(), reason: "empty" } }
     let caps = image.Caps.default()
     let hdr = try { image.inspect(bytes, caps)? } catch {
-        image.Error.Malformed => fail LoadError.Decode { path: path.clone(), reason: "文件已损坏或不是受支持的图片" },
-        image.Error.Unsupported => fail LoadError.Decode { path: path.clone(), reason: "暂不支持该图片格式" },
-        image.Error.PixelLimit { w: _, h: _ } => fail LoadError.Decode { path: path.clone(), reason: "图片尺寸过大，超出解码上限" },
+        image.Error.Malformed => fail LoadError.Decode { path: path.clone(), reason: "malformed" },
+        image.Error.Unsupported => fail LoadError.Decode { path: path.clone(), reason: "unsupported" },
+        image.Error.PixelLimit { w: _, h: _ } => fail LoadError.Decode { path: path.clone(), reason: "pixel_limit" },
     }
     let decoded = try { image.decode(bytes, caps)? } catch {
-        image.Error.Malformed => fail LoadError.Decode { path: path.clone(), reason: "文件已损坏或不是受支持的图片" },
-        image.Error.Unsupported => fail LoadError.Decode { path: path.clone(), reason: "暂不支持该图片格式" },
-        image.Error.PixelLimit { w: _, h: _ } => fail LoadError.Decode { path: path.clone(), reason: "图片尺寸过大，超出解码上限" },
+        image.Error.Malformed => fail LoadError.Decode { path: path.clone(), reason: "malformed" },
+        image.Error.Unsupported => fail LoadError.Decode { path: path.clone(), reason: "unsupported" },
+        image.Error.PixelLimit { w: _, h: _ } => fail LoadError.Decode { path: path.clone(), reason: "pixel_limit" },
     }
     LoadedImage {
         img: decoded,
@@ -77,6 +70,7 @@ pub fn load_image_file(path: str) -> LoadedImage needs { std.sys.Fs } fails { Lo
         file_size: bytes.len(),
         channels: hdr.channels,
         has_alpha: hdr.has_alpha,
+        path: path.clone(),
     }
 }
 
@@ -205,8 +199,19 @@ pub const STREAM_BG: u32 = 0x0b1016
 /// Kitty 流式输出使用的图像编号。
 pub const STREAM_IMAGE_ID: u32 = 42002
 
+fn stream_render_buf(
+    loaded: LoadedImage, opts: StreamOptions, bw: u32, bh: u32,
+    bg_a: u32, bg_b: u32, checker: u32, dim: f64, ss: u32,
+) -> Vec<u8> needs { std.sys.Fs } {
+    if !opts.cache_dir.is_empty() && !loaded.path.is_empty() {
+        let cf = cache_file_for(opts.cache_dir, "stream", loaded.path, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, "bg=$bg_a|checker=$checker|dim=$dim|ss=$ss")
+        return render_cached(cf, loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, bg_a, bg_b, checker, dim, ss, opts.cfg.cache_max_bytes)
+    }
+    render_pixels_hq(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, bg_a, bg_b, checker, dim, ss)
+}
+
 /// 构造流式输出字节（不含错误提示）。
-pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, opts: StreamOptions) -> Vec<u8> fails { image.Error } {
+pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, opts: StreamOptions) -> Vec<u8> needs { std.sys.Fs } fails { image.Error } {
     let mc = if opts.max_cols > 0u32 {
         opts.max_cols
     } else if opts.fit_width {
@@ -233,7 +238,7 @@ pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, 
     if proto is .Kitty || proto is .Iterm {
         let (bw, bh) = buffer_dims(cols * m.cell_w, rows * m.cell_h, 8_000_000u64)
         let ss = hq_ss(bw, bh, 2u32, 5_000_000u64)
-        let buf = render_pixels_hq(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0, ss)
+        let buf = stream_render_buf(loaded, opts, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0, ss)
         out.push_byte(13u8)
         let p = 0u32
         while p < pad { out.push_byte(' '); p += 1u32 }
@@ -249,7 +254,7 @@ pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, 
     } else if proto is .Sixel {
         let (bw, bh) = buffer_dims(cols * m.cell_w, rows * m.cell_h, 2_000_000u64)
         let ss = hq_ss(bw, bh, 2u32, 1_200_000u64)
-        let buf = render_pixels_hq(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0, ss)
+        let buf = stream_render_buf(loaded, opts, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0, ss)
         let sx = sixel_encode(buf, bw, bh)
         out.push_byte(13u8)
         let p = 0u32
@@ -262,7 +267,7 @@ pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, 
         let bw = cols
         let bh = rows * 2u32
         let ss = hq_ss(bw, bh, 3u32, 1_500_000u64)
-        let buf = render_pixels_hq(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0, ss)
+        let buf = stream_render_buf(loaded, opts, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0, ss)
         out.push_byte(13u8)
         if proto is .Ascii {
             stream_ascii(mut out, buf, cols, rows, pad)
@@ -275,10 +280,24 @@ pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, 
 
 /// 流式输出（类似 chafa）：解析协议、探测终端并直接打印图片。
 pub fn run_stream(path: str, opts: StreamOptions) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    let lang = opts.cfg.lang
     let loaded = try { load_image_file(path)? } catch {
-        LoadError.Io { path: bad } => { print_load_error(opts.plain, true, bad); return 1u8 },
-        LoadError.Decode { path: bad, reason } => { print_decode_error(opts.plain, bad, reason); return 1u8 },
+        LoadError.Io { path: bad } => { print_load_error(lang, opts.plain, true, bad); return 1u8 },
+        LoadError.Decode { path: bad, reason } => { print_decode_error(lang, opts.plain, bad, reason); return 1u8 },
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let cache_dir = cache_dir_path(home)
+    let _ = cache_auto_clean(cache_dir, opts.cfg.cache_ttl_secs, opts.cfg.cache_max_bytes, opts.cfg.cache_cleanup_secs, now_unix_secs())
+    let ropts = StreamOptions {
+        protocol: opts.protocol,
+        max_cols: opts.max_cols,
+        max_rows: opts.max_rows,
+        align: opts.align,
+        fit_width: opts.fit_width,
+        plain: opts.plain,
+        cfg: opts.cfg,
+        cache_dir: cache_dir,
     }
     let metrics0 = terminal_metrics()
     let caps0 = terminal.caps_from_env()
@@ -288,10 +307,10 @@ pub fn run_stream(path: str, opts: StreamOptions) -> u8
         let (caps, m) = probe_stream_caps(caps0, metrics0)
         (auto_protocol(caps, m.tty_out, env_kitty_hint(), env_iterm_hint()), m)
     }
-    let bytes = try { build_stream_bytes(proto, loaded, metrics, opts)? } catch {
-        image.Error.Malformed => { return stream_fallback(loaded, metrics, opts) },
-        image.Error.Unsupported => { return stream_fallback(loaded, metrics, opts) },
-        image.Error.PixelLimit { w: _, h: _ } => { return stream_fallback(loaded, metrics, opts) },
+    let bytes = try { build_stream_bytes(proto, loaded, metrics, ropts)? } catch {
+        image.Error.Malformed => { return stream_fallback(loaded, metrics, ropts) },
+        image.Error.Unsupported => { return stream_fallback(loaded, metrics, ropts) },
+        image.Error.PixelLimit { w: _, h: _ } => { return stream_fallback(loaded, metrics, ropts) },
     }
     try { std.sys.Stdio.write_out(bytes)? } catch {
         std.sys.IoError { .. } => { return 1u8 },
@@ -300,12 +319,13 @@ pub fn run_stream(path: str, opts: StreamOptions) -> u8
 }
 
 /// PNG 编码失败时退回半块输出。
-fn stream_fallback(loaded: LoadedImage, metrics: TermMetrics, opts: StreamOptions) -> u8 needs { std.sys.Stdio } {
-    print_warn(opts.plain, "PNG 编码失败，已回退为半块输出")
+fn stream_fallback(loaded: LoadedImage, metrics: TermMetrics, opts: StreamOptions) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let lang = opts.cfg.lang
+    print_warn(lang, opts.plain, tr(lang, "PNG 编码失败，已回退为半块输出", "PNG encoding failed; fell back to half blocks"))
     let bytes = try { build_stream_bytes(Protocol.Half, loaded, metrics, opts)? } catch {
-        image.Error.Malformed => { print_error(opts.plain, "输出失败", "无法编码图像", "请尝试 --protocol ascii"); return 1u8 },
-        image.Error.Unsupported => { print_error(opts.plain, "输出失败", "无法编码图像", "请尝试 --protocol ascii"); return 1u8 },
-        image.Error.PixelLimit { w: _, h: _ } => { print_error(opts.plain, "输出失败", "无法编码图像", "请尝试 --protocol ascii"); return 1u8 },
+        image.Error.Malformed => { print_error(lang, opts.plain, tr(lang, "输出失败", "Output failed"), tr(lang, "无法编码图像", "Cannot encode image"), tr(lang, "请尝试 --protocol ascii", "Try --protocol ascii")); return 1u8 },
+        image.Error.Unsupported => { print_error(lang, opts.plain, tr(lang, "输出失败", "Output failed"), tr(lang, "无法编码图像", "Cannot encode image"), tr(lang, "请尝试 --protocol ascii", "Try --protocol ascii")); return 1u8 },
+        image.Error.PixelLimit { w: _, h: _ } => { print_error(lang, opts.plain, tr(lang, "输出失败", "Output failed"), tr(lang, "无法编码图像", "Cannot encode image"), tr(lang, "请尝试 --protocol ascii", "Try --protocol ascii")); return 1u8 },
     }
     try { std.sys.Stdio.write_out(bytes)? } catch {
         std.sys.IoError { .. } => { return 1u8 },
