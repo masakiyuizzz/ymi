@@ -1,5 +1,8 @@
+/// ymi：终端图片查看器入口。
 namespace ymi_blood
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("ymi probe\n")?
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.FsSys, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+        cli_main()
+    }
 }

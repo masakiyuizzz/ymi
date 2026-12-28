@@ -1,0 +1,279 @@
+/// 图片加载、终端尺寸探测与 chafa 风格流式输出。
+namespace ymi_blood
+
+/// 流式输出选项。
+@derive(Copy)
+pub struct StreamOptions {
+    protocol: Option<Protocol> = .None
+    max_cols: u32 = 0
+    max_rows: u32 = 0
+    align_left: bool = false
+    plain: bool = false
+}
+
+/// 图片加载失败原因。
+pub enum LoadError {
+    Io { path: str },
+    Decode { path: str, reason: str },
+}
+
+/// 已解码图片及元数据。
+pub struct LoadedImage {
+    img: image.Image
+    fmt: str
+    file_size: u64
+    channels: u8
+    has_alpha: bool,
+}
+
+/// 图片格式的展示名称。
+pub fn format_name(f: image.Format) -> str {
+    match f {
+        .Png => "PNG",
+        .Jpeg => "JPG",
+        .Gif => "GIF",
+        .Webp => "WEBP",
+        .Bmp => "BMP",
+        .Qoi => "QOI",
+        .Ppm => "PPM",
+    }
+}
+
+/// 解码错误的中文说明。
+fn decode_reason(e: image.Error) -> str {
+    match e {
+        .Malformed => "文件已损坏或不是受支持的图片",
+        .Unsupported => "暂不支持该图片格式",
+        .PixelLimit { w: _, h: _ } => "图片尺寸过大，超出解码上限",
+    }
+}
+
+/// 读取并解码图片文件。
+pub fn load_image_file(path: str) -> LoadedImage needs { std.sys.Fs } fails { LoadError } {
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => fail LoadError.Io { path: path.clone() },
+    }
+    if bytes.is_empty() { fail LoadError.Decode { path: path.clone(), reason: "文件为空" } }
+    let caps = image.Caps.default()
+    let hdr = try { image.inspect(bytes, caps)? } catch {
+        image.Error.Malformed => fail LoadError.Decode { path: path.clone(), reason: "文件已损坏或不是受支持的图片" },
+        image.Error.Unsupported => fail LoadError.Decode { path: path.clone(), reason: "暂不支持该图片格式" },
+        image.Error.PixelLimit { w: _, h: _ } => fail LoadError.Decode { path: path.clone(), reason: "图片尺寸过大，超出解码上限" },
+    }
+    let decoded = try { image.decode(bytes, caps)? } catch {
+        image.Error.Malformed => fail LoadError.Decode { path: path.clone(), reason: "文件已损坏或不是受支持的图片" },
+        image.Error.Unsupported => fail LoadError.Decode { path: path.clone(), reason: "暂不支持该图片格式" },
+        image.Error.PixelLimit { w: _, h: _ } => fail LoadError.Decode { path: path.clone(), reason: "图片尺寸过大，超出解码上限" },
+    }
+    LoadedImage {
+        img: decoded,
+        fmt: format_name(hdr.format),
+        file_size: bytes.len(),
+        channels: hdr.channels,
+        has_alpha: hdr.has_alpha,
+    }
+}
+
+/// 空图片占位（尚未选择图片时使用）。
+pub fn empty_loaded() -> LoadedImage {
+    LoadedImage {
+        img: image.Image { w: 1u32, h: 1u32, pixels: [0u8, 0, 0, 0] },
+        fmt: "",
+        file_size: 0u64,
+        channels: 4u8,
+        has_alpha: true,
+    }
+}
+
+/// 终端尺寸（单元格与近似像素）。
+@derive(Copy)
+pub struct TermMetrics {
+    cols: u32,
+    rows: u32,
+    cell_w: u32,
+    cell_h: u32,
+    tty_out: bool,
+    tty_in: bool,
+}
+
+fn query_winsize(fd: i32) -> Option<std.sys.Winsize> needs { std.os.Libc } {
+    try {
+        .Some(std.os.term_winsize(fd)?)
+    } catch {
+        std.os.Errno { .. } => .None,
+    }
+}
+
+fn clamp_u32(v: u64, lo: u64, hi: u64) -> u32 {
+    std.num.min<u64>(std.num.max<u64>(v, lo), hi).to_u32()
+}
+
+/// 读取终端尺寸；非 TTY 时回退到 COLUMNS/LINES 或 80x24。
+pub fn terminal_metrics() -> TermMetrics needs { std.os.Libc, std.sys.Env } {
+    let ec = std.num.parse_u64(std.sys.Env.var("COLUMNS") ?? "") ?? 80u64
+    let er = std.num.parse_u64(std.sys.Env.var("LINES") ?? "") ?? 24u64
+    let cols = clamp_u32(ec, 1u64, 1000u64)
+    let rows = clamp_u32(er, 1u64, 1000u64)
+    let cell_w = 10u32
+    let cell_h = 20u32
+    let out = TermMetrics { cols, rows, cell_w, cell_h, tty_out: false, tty_in: false }
+    let ws = query_winsize(1)
+    if ws is .Some(w) {
+        out.tty_out = true
+        if w.cols > 0u16 { out.cols = w.cols.to_u32() }
+        if w.rows > 0u16 { out.rows = w.rows.to_u32() }
+        if w.cols > 0u16 && w.x_pixels > 0u16 { out.cell_w = clamp_u32(w.x_pixels.to_u64() / w.cols.to_u64(), 4u64, 32u64) }
+        if w.rows > 0u16 && w.y_pixels > 0u16 { out.cell_h = clamp_u32(w.y_pixels.to_u64() / w.rows.to_u64(), 6u64, 40u64) }
+    }
+    out.tty_in = query_winsize(0).is_some()
+    out
+}
+
+/// 用 host 报告的尺寸更新近似指标。
+pub fn metrics_from_host(ws: terminal.Winsize, base: TermMetrics) -> TermMetrics {
+    let out = base
+    if ws.ws_col > 0u16 { out.cols = ws.ws_col.to_u32() }
+    if ws.ws_row > 0u16 { out.rows = ws.ws_row.to_u32() }
+    if ws.ws_col > 0u16 && ws.ws_xpixel > 0u16 {
+        out.cell_w = clamp_u32(ws.ws_xpixel.to_u64() / ws.ws_col.to_u64(), 4u64, 32u64)
+    }
+    if ws.ws_row > 0u16 && ws.ws_ypixel > 0u16 {
+        out.cell_h = clamp_u32(ws.ws_ypixel.to_u64() / ws.ws_row.to_u64(), 6u64, 40u64)
+    }
+    out
+}
+
+/// 通过一次短暂的 raw 模式探测 Kitty / Sixel 能力；非 TTY 时原样返回。
+pub fn probe_stream_caps(base: terminal.Caps, metrics: TermMetrics) -> (terminal.Caps, TermMetrics)
+    needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    if !(metrics.tty_out && metrics.tty_in) { return (base.clone(), metrics) }
+    let h = terminal.Host.open_options(terminal.HostOptions { mouse: false, kitty: false, probes: true, inline: 0 })
+    if !h.is_tty() {
+        let _ = terminal.Host.close(move h)
+        return (base.clone(), metrics)
+    }
+    let ws = h.size()
+    let m2 = metrics_from_host(ws, metrics)
+    let u = terminal.Screen.from_caps(base, ui.tokens.Theme.Dark, m2.cols.to_u16(), m2.rows.to_u16())
+    let _ = h.write(b"\x1b_Gi=31337,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[?2;1;0S")
+    let deadline = std.perf.now_ns() + 140_000_000u64
+    let buf: [u8; 1024] = [0; 1024]
+    let reading = true
+    while reading {
+        if std.perf.now_ns() >= deadline { break }
+        let got = h.read(deadline, mut buf)
+        if got <= 0i64 { break }
+        u.keys_from_host(h)
+        loop {
+            let ev = u.read_event(buf[0..got.to_u64()])
+            if ev is .None { break }
+            let _ = u.caps.apply_decoded(u.keys, ev, u.rx.view_of())
+        }
+    }
+    let out_caps = u.caps.clone()
+    let _ = terminal.Host.close(move h)
+    (out_caps, m2)
+}
+
+/// 根据可用单元格与终端近似像素尺寸计算显示单元格数。
+pub fn fit_cells(iw: u32, ih: u32, max_cols: u32, max_rows: u32, cell_w: u32, cell_h: u32) -> (u32, u32) {
+    if iw == 0u32 || ih == 0u32 || max_cols == 0u32 || max_rows == 0u32 { return (1u32, 1u32) }
+    let avail_w = (max_cols * cell_w).to_f64()
+    let avail_h = (max_rows * cell_h).to_f64()
+    let scale = std.num.min<f64>(avail_w / iw.to_f64(), avail_h / ih.to_f64())
+    let cols = ((iw.to_f64() * scale / cell_w.to_f64()) + 0.5).to_u32()
+    let rows = ((ih.to_f64() * scale / cell_h.to_f64()) + 0.5).to_u32()
+    (std.num.min<u32>(std.num.max<u32>(cols, 1u32), max_cols), std.num.min<u32>(std.num.max<u32>(rows, 1u32), max_rows))
+}
+
+/// 流式输出模式的背景色。
+pub const STREAM_BG: u32 = 0x0b1016
+/// Kitty 流式输出使用的图像编号。
+pub const STREAM_IMAGE_ID: u32 = 42002
+
+/// 构造流式输出字节（不含错误提示）。
+pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, opts: StreamOptions) -> Vec<u8> fails { image.Error } {
+    let mc = if opts.max_cols > 0u32 { opts.max_cols } else if m.cols > 2u32 { m.cols - 2u32 } else { 1u32 }
+    let mr = if opts.max_rows > 0u32 { opts.max_rows } else if m.rows > 2u32 { m.rows - 2u32 } else { 1u32 }
+    let (cols, rows) = fit_cells(loaded.img.w, loaded.img.h, mc, mr, m.cell_w, m.cell_h)
+    let pad: u32 = if opts.align_left || m.cols <= cols { 0u32 } else { (m.cols - cols) / 2u32 }
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    if proto is .Kitty || proto is .Iterm {
+        let (bw, bh) = buffer_dims(cols * m.cell_w, rows * m.cell_h, 600_000u64)
+        let buf = render_pixels(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0)
+        out.push_byte(13u8)
+        let p = 0u32
+        while p < pad { out.push_byte(' '); p += 1u32 }
+        if proto is .Kitty {
+            kitty_transmit_rgba(mut out, buf, bw, bh, cols.to_u16(), rows.to_u16(), STREAM_IMAGE_ID)
+        } else {
+            let png = encode_png(move buf, bw, bh)?
+            iterm_inline_png(mut out, png, cols.to_u16(), rows.to_u16())
+        }
+        let r = 0u32
+        while r < rows { out.push_str("\r\n"); r += 1u32 }
+        out.push_str(ANSI_RESET)
+    } else if proto is .Sixel {
+        let (bw, bh) = buffer_dims(cols * m.cell_w, rows * m.cell_h, 240_000u64)
+        let buf = render_pixels(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0)
+        let sx = sixel_encode(buf, bw, bh)
+        out.push_byte(13u8)
+        let p = 0u32
+        while p < pad { out.push_byte(' '); p += 1u32 }
+        out.push_str(sx)
+        let r = 0u32
+        while r < rows { out.push_str("\r\n"); r += 1u32 }
+        out.push_str(ANSI_RESET)
+    } else {
+        let bw = cols
+        let bh = rows * 2u32
+        let buf = render_pixels(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0)
+        out.push_byte(13u8)
+        if proto is .Ascii {
+            stream_ascii(mut out, buf, cols, rows, pad)
+        } else {
+            stream_halfblock(mut out, buf, cols, rows, proto, pad)
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// 流式输出（类似 chafa）：解析协议、探测终端并直接打印图片。
+pub fn run_stream(path: str, opts: StreamOptions) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    let loaded = try { load_image_file(path)? } catch {
+        LoadError.Io { path } => { print_load_error(opts.plain, true, path); return 1u8 },
+        LoadError.Decode { path, reason } => { print_decode_error(opts.plain, path, reason); return 1u8 },
+    }
+    let metrics0 = terminal_metrics()
+    let caps0 = terminal.caps_from_env()
+    let (proto, metrics) = if opts.protocol is .Some(p) {
+        (p, metrics0)
+    } else {
+        let (caps, m) = probe_stream_caps(caps0, metrics0)
+        (auto_protocol(caps, m.tty_out, env_kitty_hint(), env_iterm_hint()), m)
+    }
+    let bytes = try { build_stream_bytes(proto, loaded, metrics, opts)? } catch {
+        image.Error.Malformed => { return stream_fallback(loaded, metrics, opts) },
+        image.Error.Unsupported => { return stream_fallback(loaded, metrics, opts) },
+        image.Error.PixelLimit { w: _, h: _ } => { return stream_fallback(loaded, metrics, opts) },
+    }
+    try { std.sys.Stdio.write_out(bytes)? } catch {
+        std.sys.IoError { .. } => { return 1u8 },
+    }
+    0u8
+}
+
+/// PNG 编码失败时退回半块输出。
+fn stream_fallback(loaded: LoadedImage, metrics: TermMetrics, opts: StreamOptions) -> u8 needs { std.sys.Stdio } {
+    print_warn(opts.plain, "PNG 编码失败，已回退为半块输出")
+    let bytes = try { build_stream_bytes(Protocol.Half, loaded, metrics, opts)? } catch {
+        image.Error.Malformed => { print_error(opts.plain, "输出失败", "无法编码图像", "请尝试 --protocol ascii"); return 1u8 },
+        image.Error.Unsupported => { print_error(opts.plain, "输出失败", "无法编码图像", "请尝试 --protocol ascii"); return 1u8 },
+        image.Error.PixelLimit { w: _, h: _ } => { print_error(opts.plain, "输出失败", "无法编码图像", "请尝试 --protocol ascii"); return 1u8 },
+    }
+    try { std.sys.Stdio.write_out(bytes)? } catch {
+        std.sys.IoError { .. } => { return 1u8 },
+    }
+    0u8
+}

@@ -1,0 +1,497 @@
+/// 图像显示协议：Kitty 图形、iTerm2 内联、Sixel 与字符回退。
+namespace ymi_blood
+
+/// 实际使用的显示协议。
+@derive(Copy, Eq, Show)
+pub enum Protocol { Kitty, Iterm, Sixel, Half, C256, C16, Ascii }
+
+/// 解析协议名称；`auto` 或未知值返回 None。
+pub fn parse_protocol(name: str) -> Option<Protocol> {
+    let s = ascii_lower(name.trim())
+    if s == "kitty" { return .Some(.Kitty) }
+    if s == "iterm" || s == "iterm2" { return .Some(.Iterm) }
+    if s == "sixel" { return .Some(.Sixel) }
+    if s == "half" || s == "blocks" || s == "truecolor" { return .Some(.Half) }
+    if s == "c256" || s == "256" { return .Some(.C256) }
+    if s == "c16" || s == "16" { return .Some(.C16) }
+    if s == "ascii" || s == "mono" { return .Some(.Ascii) }
+    .None
+}
+
+/// 协议在命令行与配置中的规范名称。
+pub fn protocol_key(p: Protocol) -> str {
+    match p {
+        .Kitty => "kitty",
+        .Iterm => "iterm",
+        .Sixel => "sixel",
+        .Half => "half",
+        .C256 => "c256",
+        .C16 => "c16",
+        .Ascii => "ascii",
+    }
+}
+
+/// 协议的中文简短标签。
+pub fn protocol_label(p: Protocol) -> str {
+    match p {
+        .Kitty => "Kitty 图形",
+        .Iterm => "iTerm2 内联",
+        .Sixel => "Sixel",
+        .Half => "半块·真彩",
+        .C256 => "半块·256 色",
+        .C16 => "半块·16 色",
+        .Ascii => "ASCII 字符",
+    }
+}
+
+/// 协议徽标用短标签。
+pub fn protocol_badge(p: Protocol) -> str {
+    match p {
+        .Kitty => "Kitty",
+        .Iterm => "iTerm2",
+        .Sixel => "Sixel",
+        .Half => "半块",
+        .C256 => "256 色",
+        .C16 => "16 色",
+        .Ascii => "ASCII",
+    }
+}
+
+/// 协议是否为终端原生图形（覆盖在字符网格之上）。
+pub fn protocol_is_overlay(p: Protocol) -> bool {
+    p is .Kitty || p is .Iterm || p is .Sixel
+}
+
+/// 环境变量是否暗示支持 Kitty 图形协议。
+pub fn env_kitty_hint() -> bool needs { std.sys.Env } {
+    if std.sys.Env.var("KITTY_WINDOW_ID").is_some() || std.sys.Env.var("KITTY_PID").is_some() { return true }
+    if std.sys.Env.var("GHOSTTY_RESOURCES_DIR").is_some() { return true }
+    if std.sys.Env.var("WEZTERM_EXECUTABLE").is_some() || std.sys.Env.var("WEZTERM_PANE").is_some() { return true }
+    let term = ascii_lower(std.sys.Env.var("TERM") ?? "")
+    if term.contains("kitty") || term == "xterm-ghostty" { return true }
+    let prog = ascii_lower(std.sys.Env.var("TERM_PROGRAM") ?? "")
+    prog == "kitty" || prog == "ghostty" || prog == "wezterm"
+}
+
+/// 环境变量是否暗示支持 iTerm2 内联图片。
+pub fn env_iterm_hint() -> bool needs { std.sys.Env } {
+    let prog = ascii_lower(std.sys.Env.var("TERM_PROGRAM") ?? "")
+    if prog == "iterm.app" || prog == "iterm2" { return true }
+    let lc = ascii_lower(std.sys.Env.var("LC_TERMINAL") ?? "")
+    lc == "iterm2"
+}
+
+/// 自动协议选择：优先真实探测结果，其次环境提示，最后按终端色深回退。
+pub fn auto_protocol(caps: terminal.Caps, tty_out: bool, kitty_env: bool, iterm_env: bool) -> Protocol {
+    match caps.resolve_image_protocol() {
+        .Kitty => return .Kitty,
+        .Sixel => return .Sixel,
+        _ => ()
+    }
+    if kitty_env && tty_out && !caps.graphics_disabled && !caps.in_screen && caps.mux is .None { return .Kitty }
+    if iterm_env && tty_out && !caps.graphics_disabled && caps.mux is .None { return .Iterm }
+    match caps.color {
+        .Truecolor => .Half,
+        .C256 => .C256,
+        .C16 => .C16,
+        .Mono => .Ascii,
+    }
+}
+
+/// Kitty 图像编号（TUI 覆盖层使用）。
+pub const KITTY_IMAGE_ID: u32 = 42001
+/// 单个 Kitty APC 块携带的 base64 字符数上限。
+pub const KITTY_CHUNK: u64 = 4096u64
+
+/// 删除指定编号的 Kitty 图像及其全部放置。
+pub fn kitty_delete(mut out: std.bytes.Bytes, id: u32) {
+    out.push_str("\u{1b}_Ga=d,d=i,i=")
+    out.push_u64(id.to_u64())
+    out.push_str(",q=2\u{1b}\\")
+}
+
+/// 将 RGBA8 像素直接传给 Kitty 并按 `cols x rows` 个单元格显示（光标不动）。
+pub fn kitty_transmit_rgba(mut out: std.bytes.Bytes, pixels: [u8], w: u32, h: u32, cols: u16, rows: u16, id: u32) {
+    let b64 = std.enc.base64_str(pixels, std.enc.Base64.Standard)
+    let total = b64.len()
+    let pos = 0u64
+    let first = true
+    while pos < total {
+        let end = std.num.min<u64>(pos + KITTY_CHUNK, total)
+        let more = end < total
+        out.push_str("\u{1b}_G")
+        if first {
+            if more { out.push_str("m=1,") }
+            out.push_str("a=T,f=32,t=d,s=")
+            out.push_u64(w.to_u64())
+            out.push_str(",v=")
+            out.push_u64(h.to_u64())
+            out.push_str(",c=")
+            out.push_u64(cols.to_u64())
+            out.push_str(",r=")
+            out.push_u64(rows.to_u64())
+            out.push_str(",i=")
+            out.push_u64(id.to_u64())
+            out.push_str(",p=1,q=2,C=1")
+        } else {
+            if more { out.push_str("m=1") } else { out.push_str("m=0") }
+        }
+        out.push_byte(';')
+        out.push_str_range(b64, pos, end - pos)
+        out.push_str("\u{1b}\\")
+        pos = end
+        first = false
+    }
+}
+
+/// TUI 覆盖层定位：保存光标并移动到 `(col, row)`（0 基）。
+pub fn overlay_position(mut out: std.bytes.Bytes, col: u16, row: u16) {
+    out.push_str("\u{1b}7\u{1b}[")
+    out.push_u64(row.to_u64() + 1u64)
+    out.push_byte(';')
+    out.push_u64(col.to_u64() + 1u64)
+    out.push_byte('H')
+}
+
+/// 恢复 `overlay_position` 保存的光标。
+pub fn overlay_restore(mut out: std.bytes.Bytes) { out.push_str("\u{1b}8") }
+
+/// 生成 TUI 用 Kitty 覆盖层：先删旧图，再定位发送，最后恢复光标。
+pub fn kitty_overlay(mut out: std.bytes.Bytes, pixels: [u8], w: u32, h: u32, cols: u16, rows: u16, col: u16, row: u16, id: u32) {
+    kitty_delete(mut out, id)
+    overlay_position(mut out, col, row)
+    kitty_transmit_rgba(mut out, pixels, w, h, cols, rows, id)
+    overlay_restore(mut out)
+}
+
+/// iTerm2 内联 PNG：OSC 1337。
+pub fn iterm_inline_png(mut out: std.bytes.Bytes, png: [u8], cols: u16, rows: u16) {
+    let b64 = std.enc.base64_str(png, std.enc.Base64.Standard)
+    out.push_str("\u{1b}]1337;File=inline=1;size=")
+    out.push_u64(png.len())
+    out.push_str(";width=")
+    out.push_u64(cols.to_u64())
+    out.push_str(";height=")
+    out.push_u64(rows.to_u64())
+    out.push_str(";preserveAspectRatio=1:")
+    out.push_str(b64)
+    out.push_byte(7u8)
+}
+
+/// 生成 TUI 用 iTerm2 覆盖层。
+pub fn iterm_overlay(mut out: std.bytes.Bytes, png: [u8], cols: u16, rows: u16, col: u16, row: u16) {
+    overlay_position(mut out, col, row)
+    iterm_inline_png(mut out, png, cols, rows)
+    overlay_restore(mut out)
+}
+
+/// Sixel 调色板索引量化：0..215 为 6x6x6 色立方，216..239 为 24 级灰阶。
+pub fn sixel_index(r: u8, g: u8, b: u8) -> u8 {
+    let maxc = std.num.max<u8>(r, std.num.max<u8>(g, b))
+    let minc = std.num.min<u8>(r, std.num.min<u8>(g, b))
+    if maxc - minc < 28u8 {
+        let lum = luminance(r, g, b)
+        let gray = (lum * 23u64 + 127u64) / 255u64
+        return (216u64 + gray).to_u8()
+    }
+    let r6 = (r.to_u64() * 5u64 + 127u64) / 255u64
+    let g6 = (g.to_u64() * 5u64 + 127u64) / 255u64
+    let b6 = (b.to_u64() * 5u64 + 127u64) / 255u64
+    (r6 * 36u64 + g6 * 6u64 + b6).to_u8()
+}
+
+/// Sixel 调色板索引转 RGB 百分比。
+pub fn sixel_palette_pct(idx: u64) -> (u64, u64, u64) {
+    if idx < 216u64 {
+        let r = idx / 36u64
+        let g = (idx / 6u64) % 6u64
+        let b = idx % 6u64
+        (r * 20u64, g * 20u64, b * 20u64)
+    } else {
+        let g = idx - 216u64
+        let pct = (g * 100u64 + 11u64) / 23u64
+        (pct, pct, pct)
+    }
+}
+
+fn sixel_flush(mut out: str, ch: u8, run_len: u64) {
+    let left = run_len
+    while left > 0u64 {
+        let take = std.num.min<u64>(left, 255u64)
+        if take >= 2u64 {
+            out.push_scalar(33u32)
+            std.text.push_u64(mut out, take)
+        }
+        let k = 0u64
+        while k < take {
+            out.push_scalar(ch.to_u32())
+            k += 1u64
+        }
+        left -= take
+    }
+}
+
+/// 将 RGBA8 图像编码为 Sixel（DCS 字符串，最多 240 种颜色，自动 RLE）。
+pub fn sixel_encode(pixels: [u8], w: u32, h: u32) -> str {
+    let out = ""
+    if w == 0u32 || h == 0u32 { return out }
+    let n = w.to_u64() * h.to_u64()
+    let qidx = Vec.filled<u8>(n, 0u8)
+    let used = [0u64; 4]
+    let mut_used = used
+    let i = 0u64
+    while i < n {
+        let p = i * 4u64
+        let q = sixel_index(pixels[p], pixels[p + 1u64], pixels[p + 2u64])
+        qidx[i] = q
+        let qu = q.to_u64()
+        let word = qu / 64u64
+        let bit = qu % 64u64
+        mut_used[word] = mut_used[word] | (1u64 << bit)
+        i += 1u64
+    }
+    out.push("\u{1b}Pq\"1;1;")
+    std.text.push_u64(mut out, w.to_u64())
+    out.push(";")
+    std.text.push_u64(mut out, h.to_u64())
+    let c = 0u64
+    while c < 240u64 {
+        if (mut_used[c / 64u64] & (1u64 << (c % 64u64))) != 0u64 {
+            out.push("#")
+            std.text.push_u64(mut out, c)
+            out.push(";2;")
+            let (rp, gp, bp) = sixel_palette_pct(c)
+            std.text.push_u64(mut out, rp)
+            out.push(";")
+            std.text.push_u64(mut out, gp)
+            out.push(";")
+            std.text.push_u64(mut out, bp)
+        }
+        c += 1u64
+    }
+    let wu = w.to_u64()
+    let hu = h.to_u64()
+    let band_y = 0u64
+    while band_y < hu {
+        let active = [0u64; 4]
+        let mut_active = active
+        let yy = band_y
+        while yy < std.num.min<u64>(band_y + 6u64, hu) {
+            let xx = 0u64
+            while xx < wu {
+                let q = qidx[yy * wu + xx].to_u64()
+                mut_active[q / 64u64] = mut_active[q / 64u64] | (1u64 << (q % 64u64))
+                xx += 1u64
+            }
+            yy += 1u64
+        }
+        let first_color = true
+        let cc = 0u64
+        while cc < 240u64 {
+            if (mut_active[cc / 64u64] & (1u64 << (cc % 64u64))) != 0u64 {
+                if !first_color { out.push("$") }
+                first_color = false
+                out.push("#")
+                std.text.push_u64(mut out, cc)
+                let last_ch = 0u8
+                let run_len = 0u64
+                let col = 0u64
+                while col < wu {
+                    let bits = 0u64
+                    let k = 0u64
+                    while k < 6u64 {
+                        let yy2 = band_y + k
+                        if yy2 < hu && qidx[yy2 * wu + col].to_u64() == cc { bits = bits | (1u64 << k) }
+                        k += 1u64
+                    }
+                    let ch = 63u8 + bits.to_u8()
+                    if run_len > 0u64 && ch == last_ch {
+                        run_len += 1u64
+                    } else {
+                        if run_len > 0u64 { sixel_flush(mut out, last_ch, run_len) }
+                        last_ch = ch
+                        run_len = 1u64
+                    }
+                    col += 1u64
+                }
+                if run_len > 0u64 { sixel_flush(mut out, last_ch, run_len) }
+            }
+            cc += 1u64
+        }
+        if band_y + 6u64 < hu { out.push("-") }
+        band_y += 6u64
+    }
+    out.push("\u{1b}\\")
+    out
+}
+
+/// 生成 TUI 用 Sixel 覆盖层。
+pub fn sixel_overlay(mut out: std.bytes.Bytes, pixels: [u8], w: u32, h: u32, col: u16, row: u16) {
+    overlay_position(mut out, col, row)
+    let s = sixel_encode(pixels, w, h)
+    out.push_str(s)
+    overlay_restore(mut out)
+}
+
+/// 把 24 位 RGB 映射到 16 色 ANSI 索引。
+pub fn rgb_to_ansi16(r: u8, g: u8, b: u8) -> u8 {
+    let maxc = std.num.max<u8>(r, std.num.max<u8>(g, b))
+    let minc = std.num.min<u8>(r, std.num.min<u8>(g, b))
+    if maxc < 40u8 { return 0u8 }
+    if maxc - minc < 28u8 {
+        if maxc > 180u8 { return 15u8 }
+        if maxc > 90u8 { return 8u8 }
+        return 0u8
+    }
+    let mut_base = 0u8
+    if r >= 150u8 { mut_base = mut_base | 1u8 }
+    if g >= 150u8 { mut_base = mut_base | 2u8 }
+    if b >= 150u8 { mut_base = mut_base | 4u8 }
+    if maxc > 190u8 && minc > 70u8 { mut_base + 8u8 } else { mut_base }
+}
+
+pub const ANSI_RESET: str = "\u{1b}[0m"
+pub const RAMP_ASCII: str = " .:-=+*#%@"
+
+/// 向下取整的均匀缩放辅助：把输出缓冲映射到单元格尺寸。
+pub fn halfblock_row_count(cell_rows: u32) -> u32 { cell_rows * 2u32 }
+
+/// 把文本缓冲写入终端网格（半块字符）。缓冲尺寸须为 `rect.w x rect.h*2`。
+pub fn draw_halfblock(mut g: terminal.Grid, rect: ui.tokens.Area, buf: [u8], buf_w: u32) {
+    let cw = rect.w.to_u64()
+    let ch = rect.h.to_u64()
+    let bw = buf_w.to_u64()
+    let cy = 0u64
+    while cy < ch {
+        let cx = 0u64
+        while cx < cw {
+            let top = ((cy * 2u64) * bw + cx) * 4u64
+            let bot = ((cy * 2u64 + 1u64) * bw + cx) * 4u64
+            let st = terminal.Style {
+                fg: terminal.rgb(buf[top], buf[top + 1u64], buf[top + 2u64]),
+                bg: terminal.rgb(buf[bot], buf[bot + 1u64], buf[bot + 2u64]),
+                attr: terminal.ATTR_NONE,
+            }
+            terminal.put_char(mut g, rect.x.to_u64() + cx, rect.y.to_u64() + cy, std.text.Char(0x2580), st)
+            cx += 1u64
+        }
+        cy += 1u64
+    }
+}
+
+/// 把 ASCII 色阶文字写入终端网格。缓冲尺寸须为 `rect.w x rect.h*2`。
+pub fn draw_ascii_cells(mut g: terminal.Grid, rect: ui.tokens.Area, buf: [u8], buf_w: u32, fg24: u32, bg24: u32) {
+    let cw = rect.w.to_u64()
+    let ch = rect.h.to_u64()
+    let bw = buf_w.to_u64()
+    let st = cell_style(fg24, bg24)
+    let levels = RAMP_ASCII.len()
+    let cy = 0u64
+    while cy < ch {
+        let cx = 0u64
+        while cx < cw {
+            let top = ((cy * 2u64) * bw + cx) * 4u64
+            let bot = ((cy * 2u64 + 1u64) * bw + cx) * 4u64
+            let l1 = luminance(buf[top], buf[top + 1u64], buf[top + 2u64])
+            let l2 = luminance(buf[bot], buf[bot + 1u64], buf[bot + 2u64])
+            let idx = ramp_index((l1 + l2) / 2u64, levels)
+            let glyph = RAMP_ASCII[idx..idx + 1u64]
+            terminal.put_grapheme(mut g, rect.x.to_u64() + cx, rect.y.to_u64() + cy, glyph, st)
+            cx += 1u64
+        }
+        cy += 1u64
+    }
+}
+
+/// 生成流式半块输出（自动选择真彩 / 256 色 / 16 色）。
+pub fn stream_halfblock(mut out: std.bytes.Bytes, buf: [u8], cols: u32, rows: u32, mode: Protocol, pad_left: u32) {
+    let bw = cols.to_u64()
+    let r = 0u32
+    out.push_str(ANSI_RESET)
+    while r < rows {
+        let p = 0u32
+        while p < pad_left { out.push_byte(' '); p += 1u32 }
+        let c = 0u32
+        while c < cols {
+            let top = ((r.to_u64() * 2u64) * bw + c.to_u64()) * 4u64
+            let bot = ((r.to_u64() * 2u64 + 1u64) * bw + c.to_u64()) * 4u64
+            let tr = buf[top]
+            let tg = buf[top + 1u64]
+            let tb = buf[top + 2u64]
+            let br = buf[bot]
+            let bgc = buf[bot + 1u64]
+            let bb = buf[bot + 2u64]
+            if mode is .Half {
+                out.push_str("\u{1b}[38;2;")
+                out.push_u64(tr.to_u64())
+                out.push_byte(';')
+                out.push_u64(tg.to_u64())
+                out.push_byte(';')
+                out.push_u64(tb.to_u64())
+                out.push_str("m\u{1b}[48;2;")
+                out.push_u64(br.to_u64())
+                out.push_byte(';')
+                out.push_u64(bgc.to_u64())
+                out.push_byte(';')
+                out.push_u64(bb.to_u64())
+                out.push_str("m\u{2580}")
+            } else if mode is .C256 {
+                let ti = terminal.rgb_to_ansi256_euclidean(tr, tg, tb)
+                let bi = terminal.rgb_to_ansi256_euclidean(br, bgc, bb)
+                out.push_str("\u{1b}[38;5;")
+                out.push_u64(ti.to_u64())
+                out.push_str("m\u{1b}[48;5;")
+                out.push_u64(bi.to_u64())
+                out.push_str("m\u{2580}")
+            } else {
+                let ti = rgb_to_ansi16(tr, tg, tb)
+                let bi = rgb_to_ansi16(br, bgc, bb)
+                out.push_str("\u{1b}[")
+                if ti < 8u8 {
+                    out.push_u64(30u64 + ti.to_u64())
+                } else {
+                    out.push_u64(90u64 + (ti - 8u8).to_u64())
+                }
+                out.push_byte(';')
+                if bi < 8u8 {
+                    out.push_u64(40u64 + bi.to_u64())
+                } else {
+                    out.push_u64(100u64 + (bi - 8u8).to_u64())
+                }
+                out.push_str("m\u{2580}")
+            }
+            c += 1u32
+        }
+        out.push_str("\u{1b}[0m\n")
+        r += 1u32
+    }
+}
+
+/// 生成流式 ASCII 色阶输出。缓冲尺寸为 `cols x rows*2`。
+pub fn stream_ascii(mut out: std.bytes.Bytes, buf: [u8], cols: u32, rows: u32, pad_left: u32) {
+    let bw = cols.to_u64()
+    let levels = RAMP_ASCII.len()
+    let r = 0u32
+    while r < rows {
+        let p = 0u32
+        while p < pad_left { out.push_byte(' '); p += 1u32 }
+        let c = 0u32
+        while c < cols {
+            let top = ((r.to_u64() * 2u64) * bw + c.to_u64()) * 4u64
+            let bot = ((r.to_u64() * 2u64 + 1u64) * bw + c.to_u64()) * 4u64
+            let l1 = luminance(buf[top], buf[top + 1u64], buf[top + 2u64])
+            let l2 = luminance(buf[bot], buf[bot + 1u64], buf[bot + 2u64])
+            let idx = ramp_index((l1 + l2) / 2u64, levels)
+            out.push_str(RAMP_ASCII[idx..idx + 1u64])
+            c += 1u32
+        }
+        out.push_byte('\n')
+        r += 1u32
+    }
+}
+
+/// 生成流式 PNG 字节（供 iTerm2 协议使用）。
+pub fn encode_png(move pixels: Vec<u8>, w: u32, h: u32) -> Vec<u8> fails { image.Error } {
+    let img = make_image(w, h, move pixels)
+    image.png_encode(img)?
+}

@@ -1,0 +1,8 @@
+/// 交互式 TUI 入口（占位，随后替换为完整实现）。
+namespace ymi_blood
+
+pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plain: bool) -> u8
+    needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    print_error(plain, "交互界面尚未就绪", "命令   $command $path", "请稍后重试")
+    1u8
+}

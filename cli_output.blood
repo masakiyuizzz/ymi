@@ -1,0 +1,199 @@
+/// 命令行中文提示、版本卡片与帮助文本。
+namespace ymi_blood
+
+pub const APP_VERSION: str = "0.1.0"
+pub const BLOOD_VERSION: str = "0.0.25"
+
+/// 向标准错误打印带色标题和附加行。
+fn eprint_block(plain: bool, rgb: u32, title: str, lines: Vec<str>, hint: str) needs { std.sys.Stdio } {
+    let c = palette_main()
+    let out = ""
+    out.push(cli_paint(plain, rgb, true, false, title))
+    out.push("\n")
+    for line in lines {
+        if !line.is_empty() {
+            out.push("  ")
+            out.push(cli_paint(plain, c.text, false, false, line))
+            out.push("\n")
+        }
+    }
+    if !hint.is_empty() {
+        out.push("  ")
+        out.push(cli_paint(plain, c.accent, true, false, "提示"))
+        out.push(cli_paint(plain, c.muted, false, false, "  $hint"))
+    }
+    std.sys.Stdio.eprintln(out.trim_end())
+}
+
+/// 通用错误。
+pub fn print_error(plain: bool, title: str, detail: str, hint: str) needs { std.sys.Stdio } {
+    let c = palette_main()
+    eprint_block(plain, c.red, "! $title", [detail.clone()], hint)
+}
+
+/// 一般警告。
+pub fn print_warn(plain: bool, msg: str) needs { std.sys.Stdio } {
+    let c = palette_main()
+    let line = "${cli_paint(plain, c.amber, true, false, "● 提示")}  ${cli_paint(plain, c.muted, false, false, msg)}"
+    std.sys.Stdio.eprintln(line)
+}
+
+/// 读取失败提示。
+pub fn print_load_error(plain: bool, is_io: bool, path: str) needs { std.sys.Stdio } {
+    if is_io {
+        print_error(plain, "无法读取图片", "路径   $path", "请检查路径是否存在、是否为目录，或是否有读取权限")
+    } else {
+        print_error(plain, "无法读取图片", "路径   $path", "请检查文件权限后重试")
+    }
+}
+
+/// 解码失败提示。
+pub fn print_decode_error(plain: bool, path: str, reason: str) needs { std.sys.Stdio } {
+    print_error(plain, "无法显示图片", "图片   $path\n原因   $reason", "支持 PNG / JPEG / GIF / WebP / BMP / QOI / PPM，可用 ymi info <图片> 检查")
+}
+
+/// `ymi -v` 简短版本说明。
+pub fn version_short(plain: bool) -> str {
+    let c = palette_main()
+    let out = ""
+    out.push(cli_paint(plain, c.accent, true, false, "◆ "))
+    out.push(cli_paint(plain, c.strong, true, false, "ymi"))
+    out.push(" ")
+    out.push(cli_paint(plain, c.green, true, false, APP_VERSION))
+    out.push(cli_paint(plain, c.dim, false, false, "  ─  "))
+    out.push(cli_paint(plain, c.text, false, false, "终端图片查看器"))
+    out.push("\n  ")
+    out.push(cli_paint(plain, c.muted, false, true, "Kitty 图形协议 · 智能回退 · 流式输出与交互式 TUI"))
+    out
+}
+
+/// `ymi --version` 详细版本卡片。
+pub fn version_long(plain: bool) -> str {
+    let c = palette_main()
+    let out = ""
+    let banner: [str; 6] = [
+        "██╗   ██╗ ███╗   ███╗ ██╗",
+        "╚██╗ ██╔╝ ████╗ ████║ ██║",
+        " ╚████╔╝  ██╔████╔██║ ██║",
+        "  ╚██╔╝   ██║╚██╔╝██║ ██║",
+        "   ██║    ██║ ╚═╝ ██║ ██║",
+        "   ╚═╝    ╚═╝     ╚═╝ ╚═╝",
+    ]
+    let tones: [u32; 6] = [0x5cc8ff, 0x6ccfff, 0x7cd6ff, 0x8cdcff, 0x9bdcff, 0xb6e6ff]
+    for i in 0..6u64 {
+        out.push("  ")
+        out.push(cli_paint(plain, tones[i], true, false, banner[i]))
+        out.push("\n")
+    }
+    out.push("  ")
+    out.push(cli_paint(plain, c.accent, true, false, "◆ "))
+    out.push(cli_paint(plain, c.strong, true, false, "ymi"))
+    out.push(" ")
+    out.push(cli_paint(plain, c.green, true, false, APP_VERSION))
+    out.push("  ")
+    out.push(cli_paint(plain, c.dim, false, false, "·  "))
+    out.push(cli_paint(plain, c.text, false, false, "终端图片查看器"))
+    out.push("\n\n")
+    let rows: [str; 7] = [
+        "版本信息|0.1.0 · 正式版",
+        "编译工具|Blood 0.0.25 · 原生可执行文件",
+        "显示协议|Kitty · iTerm2 · Sixel · 半块真彩 · 256 色 · 16 色 · ASCII",
+        "图像格式|PNG · JPEG · GIF · WebP · BMP · QOI · PPM",
+        "查看功能|水平与垂直镜像 · 任意角度旋转 · 缩放 · 平移 · 适应窗口",
+        "选图弹窗|三栏文件浏览器 · 实时筛选 · 缩略图预览",
+        "开源许可|MIT",
+    ]
+    for ri in 0..rows.len() {
+        let row = rows[ri].clone()
+        let cut = row.find("|") ?? 0u64
+        let label = row[0..cut].clone()
+        let value = row[cut + 1u64..row.len()].clone()
+        out.push("  ")
+        out.push(cli_paint(plain, c.accent, true, false, label))
+        out.push("  ")
+        out.push(cli_paint(plain, c.text, false, false, value))
+        out.push("\n")
+        let _ = row
+    }
+    out.push("\n  ")
+    out.push(cli_paint(plain, c.amber, true, false, "提示"))
+    out.push(cli_paint(plain, c.muted, false, false, "  "))
+    out.push(cli_paint(plain, c.muted, false, false, "运行 ymi 打开选图弹窗 · ymi <图片> 流式预览 · ymi --help 查看全部用法"))
+    out.push("\n")
+    out
+}
+
+/// 帮助文本。
+pub fn help_text(plain: bool) -> str {
+    let c = palette_main()
+    let out = ""
+    out.push(cli_paint(plain, c.accent, true, false, "◆ "))
+    out.push(cli_paint(plain, c.strong, true, false, "ymi"))
+    out.push(" ")
+    out.push(cli_paint(plain, c.green, true, false, APP_VERSION))
+    out.push(cli_paint(plain, c.dim, false, false, "  ─  "))
+    out.push(cli_paint(plain, c.text, false, false, "终端图片查看器"))
+    out.push("\n\n")
+    let title = cli_paint(plain, c.accent, true, false, "用法")
+    out.push("$title\n")
+    let usage: [str; 8] = [
+        "ymi [选项] <图片>          流式输出图片（类似 chafa）",
+        "ymi                      打开交互式 TUI 选图弹窗",
+        "ymi <目录>                在指定目录打开选图弹窗",
+        "ymi view [选项] [路径]    进入 TUI 查看器（图片或目录）",
+        "ymi info <图片>           查看图片信息",
+        "ymi -v | --version       简短 / 详细版本信息",
+        "ymi -h | --help          显示本帮助",
+        "",
+    ]
+    for li in 0..usage.len() {
+        let line = usage[li].clone()
+        if line.is_empty() { out.push("\n") } else { out.push("  ${cli_paint(plain, c.text, false, false, line)}\n") }
+    }
+    out.push("\n")
+    out.push(cli_paint(plain, c.accent, true, false, "选项"))
+    out.push("\n")
+    let opts: [str; 7] = [
+        "-p, --protocol <协议>    auto kitty iterm sixel half c256 c16 ascii（默认 auto）",
+        "-s, --size <宽x高>       流式输出的最大单元格尺寸，例如 60x24",
+        "-i, --tui                以 TUI 查看图片",
+        "    --left               流式输出左对齐（默认居中）",
+        "    --plain              纯文本样式（不加颜色）",
+        "-h, --help               显示本帮助",
+        "-v, --version            简短版本；--version 输出详细版本",
+    ]
+    for li in 0..opts.len() {
+        let line = opts[li].clone()
+        if !line.is_empty() { out.push("  ${cli_paint(plain, c.text, false, false, line)}\n") }
+    }
+    out.push("\n")
+    out.push(cli_paint(plain, c.accent, true, false, "TUI 按键"))
+    out.push("\n")
+    let keys: [str; 6] = [
+        "↑↓←→ / 鼠标拖动          平移图片          + / - / 滚轮   缩放",
+        "r / R                    旋转 ±90°         . / ,          旋转 ±15°",
+        "m / M                    水平 / 垂直镜像    0 / x          适应窗口 / 重置",
+        "o 或 Tab                 打开选图弹窗      n / p          下一张 / 上一张",
+        "?                        按键说明          q              退出",
+        "",
+    ]
+    for li in 0..keys.len() {
+        let line = keys[li].clone()
+        if !line.is_empty() { out.push("  ${cli_paint(plain, c.text, false, false, line)}\n") }
+    }
+    out.push("\n")
+    out.push(cli_paint(plain, c.accent, true, false, "选图弹窗"))
+    out.push("\n")
+    let picker: [str; 2] = [
+        "↑↓ / j k 选择 · → 或 Enter 打开 · ← / Backspace 返回上级 · Esc 关闭",
+        "直接输入即筛选 · ~ 主目录 · / 根目录 · 鼠标单击选中 · 滚轮浏览",
+    ]
+    for li in 0..picker.len() {
+        let line = picker[li].clone()
+        if !line.is_empty() { out.push("  ${cli_paint(plain, c.text, false, false, line)}\n") }
+    }
+    out.push("\n")
+    out.push(cli_paint(plain, c.dim, false, false, "  环境变量  YMI_PROTOCOL 指定默认协议 · YMI_PLAIN=1 或 --plain 关闭彩色样式"))
+    out.push("\n")
+    out
+}
