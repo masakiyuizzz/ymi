@@ -24,6 +24,7 @@ pub struct App {
     picker: PickerState,
     saved_picker: PickerState,
     picker_config_mode: bool,
+    picker_cache_mode: bool,
     modal: ModalKind,
     protocol: Protocol,
     protocol_override: Option<Protocol>,
@@ -49,11 +50,13 @@ pub struct App {
     lang: Lang,
     cfg: Config,
     cfg_path: str,
+    cache_dir: str,
     settings_sel: u64,
     settings_back: ModalKind,
     settings_cleared: u64,
     settings_show_cleared: bool,
     settings_migrated_to: str,
+    settings_migrated_kind: u8,
     settings_save_failed: bool,
     cache_files: u64,
     cache_bytes: u64,
@@ -78,6 +81,7 @@ fn app_new(cols: u16, rows: u16, override: Option<Protocol>, home: str) -> App {
         picker: picker_new(),
         saved_picker: picker_new(),
         picker_config_mode: false,
+        picker_cache_mode: false,
         modal: ModalKind.None,
         protocol: Protocol.Half,
         protocol_override: override,
@@ -103,11 +107,13 @@ fn app_new(cols: u16, rows: u16, override: Option<Protocol>, home: str) -> App {
         lang: Lang.Zh,
         cfg: Config {},
         cfg_path: config_file_path(home),
+        cache_dir: cache_dir_path(home),
         settings_sel: 0u64,
         settings_back: ModalKind.None,
         settings_cleared: 0u64,
         settings_show_cleared: false,
         settings_migrated_to: "",
+        settings_migrated_kind: 0u8,
         settings_save_failed: false,
         cache_files: 0u64,
         cache_bytes: 0u64,
@@ -120,7 +126,7 @@ fn app_apply_config(mut app: App, cfg: Config) {
 }
 
 fn app_refresh_cache_stats(mut app: App) needs { std.sys.Fs } {
-    let st = cache_stats(cache_dir_path(app.home))
+    let st = cache_stats(app.cache_dir)
     app.cache_files = st.0
     app.cache_bytes = st.1
 }
@@ -206,6 +212,7 @@ fn app_select_sibling(mut app: App, delta: i64) needs { std.sys.Fs } {
 fn app_open_picker(mut app: App, dir: str, select_path: str) needs { std.sys.Fs, std.sys.Clock } {
     app.picker.only_dirs = false
     app.picker_config_mode = false
+    app.picker_cache_mode = false
     let ok = picker_open_at(mut app.picker, dir, select_path)
     let _ = ok
     app.modal = ModalKind.Picker
@@ -289,13 +296,13 @@ fn viewer_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
 
 fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, std.sys.Clock } {
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
-    if !app.picker_config_mode && ctrl && (code == 's' || code == 'S') {
+    if !app.picker_config_mode && !app.picker_cache_mode && ctrl && (code == 's' || code == 'S') {
         app_open_settings(mut app)
         return
     }
-    if app.picker_config_mode && code == ' ' {
+    if (app.picker_config_mode || app.picker_cache_mode) && code == ' ' {
         let target = app.picker.cwd.clone()
-        app_apply_config_migration(mut app, target)
+        if app.picker_config_mode { app_apply_config_migration(mut app, target) } else { app_apply_cache_migration(mut app, target) }
         return
     }
     if code == terminal.KEY_ESCAPE {
@@ -303,8 +310,8 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
             picker_set_filter(mut app.picker, "")
             picker_preview_changed(mut app)
         } else {
-            if app.picker_config_mode {
-                app_close_config_dir_picker(mut app)
+            if app.picker_config_mode || app.picker_cache_mode {
+                app_close_dir_picker(mut app)
             } else {
                 app.modal = ModalKind.None
                 app.picker_overlay_key += 1u64
@@ -349,8 +356,8 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
         return
     }
     if code == terminal.KEY_TAB {
-        if app.picker_config_mode {
-            app_close_config_dir_picker(mut app)
+        if app.picker_config_mode || app.picker_cache_mode {
+            app_close_dir_picker(mut app)
         } else {
             app.modal = ModalKind.None
             app.picker_overlay_key += 1u64
@@ -383,6 +390,7 @@ fn app_open_settings(mut app: App) needs { std.sys.Fs } {
     app.settings_cleared = 0u64
     app.settings_show_cleared = false
     app.settings_migrated_to = ""
+    app.settings_migrated_kind = 0u8
     app.settings_save_failed = false
     app_refresh_cache_stats(mut app)
     app.picker_overlay_key += 1u64
@@ -398,7 +406,7 @@ fn app_settings_close(mut app: App) {
 }
 
 fn settings_step(mut app: App, delta: i64) {
-    let n = 5i64
+    let n = 6i64
     let next = (app.settings_sel.to_i64() + delta) % n
     let bounded = if next < 0i64 { next + n } else { next }
     app.settings_sel = bounded.to_u64()
@@ -421,12 +429,13 @@ fn settings_adjust(mut app: App, forward: bool) needs { std.sys.Fs, std.sys.Cloc
     }
     app.settings_show_cleared = false
     app.settings_migrated_to = ""
+    app.settings_migrated_kind = 0u8
     app.settings_save_failed = !save_config(app.cfg_path, app.cfg)
     app.lang = app.cfg.lang
     let cache_changed = app.cfg.cache_ttl_secs != before_ttl || app.cfg.cache_max_bytes != before_max || app.cfg.cache_cleanup_secs != before_clean
     if cache_changed || app.cfg.lang != before_lang {
         if cache_changed {
-            let _ = cache_cleanup(cache_dir_path(app.home), app.cfg.cache_ttl_secs, app.cfg.cache_max_bytes, now_unix_secs())
+            let _ = cache_cleanup(app.cache_dir, app.cfg.cache_ttl_secs, app.cfg.cache_max_bytes, now_unix_secs())
         }
         app_refresh_cache_stats(mut app)
     }
@@ -442,36 +451,55 @@ fn settings_key(mut app: App, code: u32) needs { std.sys.Fs, std.sys.Clock } {
         }
         return
     }
+    if app.settings_sel == 5u64 {
+        if code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT || code == terminal.KEY_ENTER || code == ' ' {
+            app_open_cache_dir_picker(mut app)
+        }
+        return
+    }
     if code == terminal.KEY_LEFT { settings_adjust(mut app, false); return }
     if code == terminal.KEY_RIGHT || code == terminal.KEY_ENTER || code == ' ' { settings_adjust(mut app, true); return }
     if code == 'c' || code == 'C' {
-        app.settings_cleared = cache_clear(cache_dir_path(app.home))
+        app.settings_cleared = cache_clear(app.cache_dir)
         app.settings_show_cleared = true
         app.settings_migrated_to = ""
+        app.settings_migrated_kind = 0u8
         app.settings_save_failed = false
         app_refresh_cache_stats(mut app)
         return
     }
 }
 
-fn app_open_config_dir_picker(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
-    let cur_dir = parent_dir(app.cfg_path)
-    let dir = if cur_dir.is_empty() { app.home.clone() } else { cur_dir }
+fn app_open_dir_picker(mut app: App, dir: str, config_mode: bool, cache_mode: bool) needs { std.sys.Fs, std.sys.Clock } {
     let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
     std.mem.swap(mut app.picker, mut app.saved_picker)
     let _ = std.mem.replace(mut app.picker, picker_new())
     app.picker.only_dirs = true
     let _ = picker_open_at(mut app.picker, dir, "")
-    app.picker_config_mode = true
+    app.picker_config_mode = config_mode
+    app.picker_cache_mode = cache_mode
     app.modal = ModalKind.Picker
     app.settings_migrated_to = ""
+    app.settings_migrated_kind = 0u8
     app.picker_overlay_key += 1u64
     app.drag_active = false
 }
 
-fn app_close_config_dir_picker(mut app: App) {
+fn app_open_config_dir_picker(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
+    let cur_dir = parent_dir(app.cfg_path)
+    let dir = if cur_dir.is_empty() { app.home.clone() } else { cur_dir }
+    app_open_dir_picker(mut app, dir, true, false)
+}
+
+fn app_open_cache_dir_picker(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
+    let dir = if app.cache_dir.is_empty() { cache_dir_path(app.home) } else { app.cache_dir.clone() }
+    app_open_dir_picker(mut app, dir, false, true)
+}
+
+fn app_close_dir_picker(mut app: App) {
     std.mem.swap(mut app.picker, mut app.saved_picker)
     app.picker_config_mode = false
+    app.picker_cache_mode = false
     app.modal = ModalKind.Settings
     app.picker_overlay_key += 1u64
 }
@@ -482,16 +510,41 @@ fn app_apply_config_migration(mut app: App, target_dir: str) needs { std.sys.Fs 
     let target_file = join_path(target, CONFIG_FILE_NAME)
     if target_file == cur {
         app.settings_migrated_to = target_file
-        app_close_config_dir_picker(mut app)
+        app.settings_migrated_kind = 1u8
+        app_close_dir_picker(mut app)
         return
     }
     let res = migrate_config_dir(app.home, app.cfg_path, target, app.cfg)
     if res is .Some(np) {
         app.cfg_path = np.clone()
         app.settings_migrated_to = np
-        app_close_config_dir_picker(mut app)
+        app.settings_migrated_kind = 1u8
+        app_close_dir_picker(mut app)
     } else {
         app.picker.message_code = 2u8
+        app.picker_overlay_key += 1u64
+    }
+}
+
+fn app_apply_cache_migration(mut app: App, target_dir: str) needs { std.sys.Fs } {
+    let target = std.path.normalize(target_dir)
+    let cur = std.path.normalize(app.cache_dir)
+    if target == cur {
+        app.settings_migrated_to = target
+        app.settings_migrated_kind = 2u8
+        app_close_dir_picker(mut app)
+        return
+    }
+    if migrate_cache_dir(app.home, cur, target) {
+        app.cache_dir = resolve_cache_dir(app.home)
+        app.settings_migrated_to = target
+        app.settings_migrated_kind = 2u8
+        app.settings_show_cleared = false
+        app.settings_save_failed = false
+        app_refresh_cache_stats(mut app)
+        app_close_dir_picker(mut app)
+    } else {
+        app.picker.message_code = 3u8
         app.picker_overlay_key += 1u64
     }
 }
@@ -501,7 +554,7 @@ fn picker_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
     let rows = app.rows
     if small_screen(cols, rows) {
         if kind == terminal.MOUSE_PRESS {
-            if app.picker_config_mode { app_close_config_dir_picker(mut app) }
+            if app.picker_config_mode || app.picker_cache_mode { app_close_dir_picker(mut app) }
             else { app.modal = ModalKind.None; app.picker_overlay_key += 1u64 }
         }
         return
@@ -511,7 +564,7 @@ fn picker_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
     let inside = col >= m.x.to_u32() && col < (m.x + m.w).to_u32() && row >= m.y.to_u32() && row < (m.y + m.h).to_u32()
     if !inside {
         if kind == terminal.MOUSE_PRESS {
-            if app.picker_config_mode { app_close_config_dir_picker(mut app) }
+            if app.picker_config_mode || app.picker_cache_mode { app_close_dir_picker(mut app) }
             else { app.modal = ModalKind.None; app.picker_overlay_key += 1u64 }
         }
         return
@@ -656,7 +709,7 @@ fn handle_event(mut app: App, mut u: terminal.Screen, ev: terminal.Event, now: u
 fn sync_overlay(mut app: App, mut h: terminal.Host) -> bool needs { terminal.HostSys, std.sys.Fs, std.os.Libc, std.os.ExitCleanup } {
     let out = std.bytes.Bytes.with_capacity(1024u64)
     let wrote = false
-    let cache_dir = cache_dir_path(app.home)
+    let cache_dir = app.cache_dir
     if app.protocol is .Kitty && !small_screen(app.cols, app.rows) {
         let want_main = app.has_img && app.load_error.is_empty()
         let thumb_opt: Option<ui.tokens.Area> = Option.None
@@ -821,6 +874,7 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
     let app = app_new(u.cols, u.rows, protocol, home)
     app_apply_config(mut app, cfg)
     app.cfg_path = cfg_path.clone()
+    app.cache_dir = resolve_cache_dir(home)
     app.cell_w = metrics1.cell_w
     app.cell_h = metrics1.cell_h
     app.protocol = match protocol { .Some(p) => p, .None => auto_protocol(u.caps, true, env_kitty_hint(), env_iterm_hint()) }
@@ -837,8 +891,7 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
     }
     let rev = 1u64
     let buf: [u8; 4096] = [0; 4096]
-    let cache_dir = cache_dir_path(home)
-    let _ = cache_auto_clean(cache_dir, app.cfg.cache_ttl_secs, app.cfg.cache_max_bytes, app.cfg.cache_cleanup_secs, now_unix_secs())
+    let _ = cache_auto_clean(app.cache_dir, app.cfg.cache_ttl_secs, app.cfg.cache_max_bytes, app.cfg.cache_cleanup_secs, now_unix_secs())
     let next_cleanup_check = std.perf.now_ns() + 60_000_000_000u64
     while !app.quit {
         draw_frame(mut app, mut u)
@@ -847,7 +900,7 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
         if !sync_overlay(mut app, mut h) { break }
         let loop_now = std.perf.now_ns()
         if loop_now >= next_cleanup_check {
-            let _ = cache_auto_clean(cache_dir, app.cfg.cache_ttl_secs, app.cfg.cache_max_bytes, app.cfg.cache_cleanup_secs, now_unix_secs())
+            let _ = cache_auto_clean(app.cache_dir, app.cfg.cache_ttl_secs, app.cfg.cache_max_bytes, app.cfg.cache_cleanup_secs, now_unix_secs())
             next_cleanup_check = loop_now + 60_000_000_000u64
         }
         let deadline = u.wait_deadline(loop_now + 60_000_000_000u64)

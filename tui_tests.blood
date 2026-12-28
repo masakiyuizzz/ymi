@@ -292,6 +292,21 @@ test "配置目录设置行与 yazi 目录选择弹窗" {
     draw_frame(mut app, mut u)
     let en = screen_all(u)
     assert en.contains("Config dir") && en.contains("Enter choose config dir")
+    // 缓存目录行与缓存目录选择弹窗（同一 yazi 弹窗）。
+    app.lang = Lang.Zh
+    app.cfg.lang = Lang.Zh
+    app.settings_sel = 5u64
+    app.cache_dir = "/home/tester/Pictures/ymi".clone()
+    draw_frame(mut app, mut u)
+    let czh2 = screen_all(u)
+    assert czh2.contains("缓存目录") && czh2.contains("~/Pictures/ymi")
+    assert czh2.contains("Enter 选择缓存目录") && czh2.contains("选择目录")
+    app.lang = Lang.En
+    app.cfg.lang = Lang.En
+    draw_frame(mut app, mut u)
+    let cen2 = screen_all(u)
+    assert cen2.contains("Cache dir") && cen2.contains("Enter choose cache dir")
+    assert cen2.contains("Pick dir")
     // 目录选择复用 yazi 三栏弹窗，只列目录并改用 Space 确认当前目录。
     let app2 = test_app_loaded(100u16, 30u16)
     app2.modal = ModalKind.Picker
@@ -313,4 +328,17 @@ test "配置目录设置行与 yazi 目录选择弹窗" {
     let cen = screen_all(u)
     assert cen.contains("Choose config dir") && cen.contains("Enter")
     assert cen.contains("Folder") && cen.contains("Use this path")
+    // 同一弹窗切换为缓存目录模式时标题随之变化。
+    app2.lang = Lang.Zh
+    app2.cfg.lang = Lang.Zh
+    app2.picker_config_mode = false
+    app2.picker_cache_mode = true
+    draw_frame(mut app2, mut u)
+    let cczh = screen_all(u)
+    assert cczh.contains("选择缓存目录") && !cczh.contains("选择配置目录")
+    app2.lang = Lang.En
+    app2.cfg.lang = Lang.En
+    draw_frame(mut app2, mut u)
+    let ccen = screen_all(u)
+    assert ccen.contains("Choose cache dir") && ccen.contains("Use this path")
 }

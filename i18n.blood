@@ -51,6 +51,7 @@ pub fn load_error_text(lang: Lang, code: str) -> str {
 pub fn picker_message_text(lang: Lang, code: u8) -> str {
     if code == 1u8 { return tr(lang, "无法打开该目录", "Cannot open this directory") }
     if code == 2u8 { return tr(lang, "目标目录已有 config.toml 或不可写，未迁移", "Target already has config.toml or is not writable; not migrated") }
+    if code == 3u8 { return tr(lang, "无法迁移缓存或目标目录不可写", "Cannot migrate cache or target directory is not writable") }
     ""
 }
 

@@ -6,6 +6,7 @@ pub const CACHE_MAGIC: str = "YMIC"
 pub const CACHE_HEADER_BYTES: u64 = 16u64
 pub const CACHE_EXT: str = ".ymc"
 pub const CACHE_CLEAN_MARKER: str = ".last_cleanup"
+pub const CACHE_POINTER_NAME: str = ".cache_dir"
 
 struct CacheEntry {
     path: str,
@@ -226,4 +227,70 @@ pub fn now_unix_secs() -> u64 needs { std.sys.Clock } {
     let ns = std.sys.Clock.wall().ns
     if ns <= 0i64 { return 0u64 }
     (ns / 1_000_000_000i64).to_u64()
+}
+
+/// 默认缓存目录中的自定义位置引导文件。
+pub fn cache_pointer_path(home: str) -> str {
+    join_path(cache_dir_path(home), CACHE_POINTER_NAME)
+}
+
+/// 当前生效的缓存目录：默认 `~/Pictures/ymi`，或由 `.cache_dir` 记录的自定义目录。
+pub fn resolve_cache_dir(home: str) -> str needs { std.sys.Fs } {
+    let pointer = cache_pointer_path(home)
+    let raw_opt: Option<str> = try { Option.Some(std.sys.Fs.read_text(pointer)?) } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+    }
+    if raw_opt is .Some(raw) {
+        let custom = raw.trim()
+        if !custom.is_empty() { return std.path.normalize(custom) }
+    }
+    cache_dir_path(home)
+}
+
+fn move_cache_file(src: str, dst: str) -> bool needs { std.sys.Fs } {
+    let renamed = try { std.sys.Fs.rename(src, dst)?; true } catch { std.sys.IoError { .. } => false }
+    if renamed { return true }
+    // 跨文件系统时退回到复制后删除。
+    let data = try { std.sys.Fs.read(src)? } catch { std.sys.IoError { .. } => return false }
+    let wrote = try { std.sys.Fs.write_atomic(dst, data.view_of())?; true } catch { std.sys.IoError { .. } => false }
+    if !wrote { return false }
+    let _ = try { std.sys.Fs.remove(src)?; true } catch { std.sys.IoError { .. } => false }
+    true
+}
+
+/// 迁移缓存目录：移动 `.ymc` 文件、更新默认缓存目录中的 `.cache_dir` 引导文件。
+/// 不触碰目录内其他文件；迁回默认目录时移除引导文件。
+pub fn migrate_cache_dir(home: str, current_dir: str, target_dir: str) -> bool needs { std.sys.Fs } {
+    let cur = std.path.normalize(current_dir)
+    let target = std.path.normalize(target_dir)
+    let default_dir = std.path.normalize(cache_dir_path(home))
+    if cur == target { return true }
+    let target_ok = try { std.sys.Fs.make_dir_all(target)?; true } catch { std.sys.IoError { .. } => false }
+    if !target_ok { return false }
+    let pointer = cache_pointer_path(home)
+    let pointer_ok = try {
+        if target == default_dir {
+            let _ = try { std.sys.Fs.remove(pointer)?; true } catch { std.sys.IoError { .. } => false }
+            true
+        } else {
+            std.sys.Fs.make_dir_all(default_dir)?
+            std.sys.Fs.write_atomic(pointer, std.bytes.of_str(target))?
+            true
+        }
+    } catch { std.sys.IoError { .. } => false }
+    if !pointer_ok { return false }
+    let entries = cache_entries(cur)
+    for e in entries {
+        let dst = join_path(target, base_name(e.path))
+        let exists = try { std.sys.Fs.lstat(dst)?; true } catch { std.sys.IoError { .. } => false }
+        if exists {
+            let _ = try { std.sys.Fs.remove(e.path)?; true } catch { std.sys.IoError { .. } => false }
+        } else {
+            let _ = move_cache_file(e.path, dst)
+        }
+    }
+    let old_marker = join_path(cur, CACHE_CLEAN_MARKER)
+    let _ = try { std.sys.Fs.remove(old_marker)?; true } catch { std.sys.IoError { .. } => false }
+    true
 }

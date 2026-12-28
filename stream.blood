@@ -287,7 +287,7 @@ pub fn run_stream(path: str, opts: StreamOptions) -> u8
         LoadError.Decode { path: bad, reason } => { print_decode_error(lang, opts.plain, bad, reason); return 1u8 },
     }
     let home = home_dir()
-    let cache_dir = cache_dir_path(home)
+    let cache_dir = resolve_cache_dir(home)
     let _ = cache_auto_clean(cache_dir, opts.cfg.cache_ttl_secs, opts.cfg.cache_max_bytes, opts.cfg.cache_cleanup_secs, now_unix_secs())
     let ropts = StreamOptions {
         protocol: opts.protocol,

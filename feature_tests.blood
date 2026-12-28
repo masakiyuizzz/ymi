@@ -188,6 +188,68 @@ test "设置中打开 yazi 目录弹窗并迁移配置" {
     }
 }
 
+test "缓存目录自定义位置、迁移与迁回默认" {
+    provide { std.sys.SystemFs } {
+        let base = "/tmp/ymi_blood_test_cache_move"
+        reset_test_dir(base)
+        let default_dir = cache_dir_path(base)
+        let buf: Vec<u8> = [1u8, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]
+        assert cache_store_rgba(join_path(default_dir, "one.ymc"), buf, 2u32, 2u32, 0u64)
+        assert cache_store_rgba(join_path(default_dir, "two.ymc"), buf, 2u32, 2u32, 0u64)
+        try { std.sys.write_text(join_path(default_dir, "keep.txt"), "keep-default")? } catch { std.sys.IoError { .. } => assert false }
+        assert resolve_cache_dir(base) == default_dir
+        let target = join_path(base, "custom_cache")
+        try { std.sys.Fs.make_dir_all(target)? } catch { std.sys.IoError { .. } => assert false }
+        try { std.sys.write_text(join_path(target, "other.txt"), "keep-target")? } catch { std.sys.IoError { .. } => assert false }
+        assert migrate_cache_dir(base, default_dir, target)
+        assert resolve_cache_dir(base) == target
+        let pointer = try { std.sys.Fs.read_text(cache_pointer_path(base))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        assert pointer.trim() == target
+        let st_default = cache_stats(default_dir)
+        let st_target = cache_stats(target)
+        let default_gone = !(try { std.sys.Fs.exists(join_path(default_dir, "one.ymc"))? } catch { std.sys.IoError { .. } => true })
+        assert st_default.0 == 0u64 && st_target.0 == 2u64 && st_target.1 == 64u64 && default_gone
+        let keep_default = try { std.sys.Fs.exists(join_path(default_dir, "keep.txt"))? } catch { std.sys.IoError { .. } => false }
+        let keep_target = try { std.sys.Fs.exists(join_path(target, "other.txt"))? } catch { std.sys.IoError { .. } => false }
+        assert keep_default && keep_target
+        // 迁回默认目录：删除引导文件，只移动 .ymc，保留自定义目录中的其他文件。
+        assert migrate_cache_dir(base, target, default_dir)
+        assert resolve_cache_dir(base) == default_dir
+        let ptr_gone = !(try { std.sys.Fs.exists(cache_pointer_path(base))? } catch { std.sys.IoError { .. } => true })
+        let other_still = try { std.sys.Fs.exists(join_path(target, "other.txt"))? } catch { std.sys.IoError { .. } => false }
+        assert ptr_gone && other_still && cache_stats(default_dir).0 == 2u64
+        let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+test "设置中通过 yazi 目录弹窗迁移缓存目录" {
+    provide { std.sys.Host } {
+        let base = "/tmp/ymi_blood_test_tui_cachepick"
+        reset_test_dir(base)
+        let target = join_path(base, "chosen_cache")
+        try { std.sys.Fs.make_dir_all(target)? } catch { std.sys.IoError { .. } => assert false }
+        let app = app_new(100u16, 30u16, .None, base)
+        app.cache_dir = resolve_cache_dir(base)
+        let buf: Vec<u8> = [1u8, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]
+        assert cache_store_rgba(join_path(app.cache_dir, "one.ymc"), buf, 2u32, 2u32, 0u64)
+        app_open_settings(mut app)
+        settings_step(mut app, 5i64)
+        assert app.settings_sel == 5u64
+        settings_key(mut app, terminal.KEY_ENTER)
+        assert app.modal is ModalKind.Picker && app.picker_cache_mode && !app.picker_config_mode
+        assert app.picker.only_dirs && app.picker.cwd == app.cache_dir
+        let _ = picker_load_dir(mut app.picker, target)
+        picker_key(mut app, ' ', 0u8, 0u64)
+        assert app.modal is ModalKind.Settings && !app.picker_cache_mode
+        assert app.cache_dir == target && app.settings_migrated_kind == 2u8
+        assert app.settings_migrated_to == target && resolve_cache_dir(base) == target
+        assert cache_stats(target).0 == 1u64 && app.cache_files == 1u64
+        let old_gone = !(try { std.sys.Fs.exists(join_path(cache_dir_path(base), "one.ymc"))? } catch { std.sys.IoError { .. } => true })
+        assert old_gone
+        let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
 test "磁盘缓存读写、上限淘汰、过期与自动清理" {
     provide { std.sys.SystemFs } {
         let base = "/tmp/ymi_blood_test_cache"
