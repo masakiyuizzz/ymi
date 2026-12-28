@@ -247,9 +247,9 @@ pub fn parse_cli(args: Vec<str>) -> CliArgs fails { CliError } {
 
 /// 把路径解析为规范绝对路径。
 pub fn absolute_path(path: str) -> str needs { std.sys.FsSys } {
-    if path.starts_with("/") { return std.path.normalize(path) }
-    let cwd = try { std.sys.cwd()? } catch { std.sys.IoError { .. } => "/" }
-    std.path.normalize(join_path(cwd, path))
+    if std.path.is_abs(path) { return std.path.normalize(path) }
+    let cwd = try { std.sys.cwd()? } catch { std.sys.IoError { .. } => "." }
+    std.path.normalize(std.path.join(cwd, path))
 }
 
 /// 本地修改时间文本。
@@ -389,8 +389,8 @@ fn handle_language_command(arg: str, plain: bool, cfg: Config, cfg_path: str) ->
 pub fn cli_main() -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     let args = std.os.args()
-    let home = std.sys.Env.var("HOME") ?? ""
-    let cfg_path = config_file_path(home)
+    let home = home_dir()
+    let cfg_path = resolve_config_file(home)
     let cfg = load_config(cfg_path)
     let lang = cfg.lang
     let parsed = try { parse_cli(args)? } catch {
@@ -430,7 +430,7 @@ pub fn cli_main() -> u8
             print_error(lang, parsed.plain, tr(lang, "缺少图片路径", "Missing image path"), tr(lang, "用法   ymi info <图片>", "Usage  ymi info <image>"), tr(lang, "运行 ymi --help 查看用法", "Run ymi --help for usage"))
             return 2u8
         }
-        return run_tui_command(parsed.command, "", resolved, parsed.plain, cfg)
+        return run_tui_command(parsed.command, "", resolved, parsed.plain, cfg, cfg_path)
     }
     let expanded = std.path.normalize(expand_home(parsed.path))
     let full = absolute_path(expanded)
@@ -454,10 +454,10 @@ pub fn cli_main() -> u8
         return 0u8
     }
     if st.kind is .Dir {
-        return run_tui_command("browse", full, resolved, parsed.plain, cfg)
+        return run_tui_command("browse", full, resolved, parsed.plain, cfg, cfg_path)
     }
     if parsed.command == "view" || parsed.force_tui {
-        return run_tui_command("view", full, resolved, parsed.plain, cfg)
+        return run_tui_command("view", full, resolved, parsed.plain, cfg, cfg_path)
     }
     let opts = StreamOptions { protocol: resolved, max_cols: parsed.max_cols, max_rows: parsed.max_rows, align: parsed.align, fit_width: parsed.fit_width, plain: parsed.plain, cfg: cfg }
     run_stream(full, opts)

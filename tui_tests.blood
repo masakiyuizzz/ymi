@@ -275,3 +275,42 @@ test "错误信息与界面语言一致" {
     assert zh.contains("终端图片查看器") && zh.contains("无法显示图片")
     assert zh.contains("暂不支持该图片格式") && zh.contains("图片未载入")
 }
+
+test "配置目录设置行与 yazi 目录选择弹窗" {
+    let app = test_app_loaded(100u16, 30u16)
+    app.modal = ModalKind.Settings
+    app.cfg_path = "/home/tester/.config/ym/ymi/config.toml"
+    app.settings_sel = 4u64
+    let u = test_screen(100u16, 30u16)
+    draw_frame(mut app, mut u)
+    let zh = screen_all(u)
+    assert zh.contains("配置目录") && zh.contains("~/.config/ym/ymi")
+    assert zh.contains("Enter 选择配置目录") && zh.contains("配置文件")
+    assert zh.contains("~/.config/ym/ymi/config.toml")
+    app.lang = Lang.En
+    app.cfg.lang = Lang.En
+    draw_frame(mut app, mut u)
+    let en = screen_all(u)
+    assert en.contains("Config dir") && en.contains("Enter choose config dir")
+    // 目录选择复用 yazi 三栏弹窗，只列目录并改用 Space 确认当前目录。
+    let app2 = test_app_loaded(100u16, 30u16)
+    app2.modal = ModalKind.Picker
+    app2.picker_config_mode = true
+    app2.picker.only_dirs = true
+    app2.picker.cwd = "/home/tester".clone()
+    app2.picker.all.push(DirItem { name: "pics".clone(), path: "/home/tester/pics".clone(), is_dir: true, ext: "".clone(), is_parent: false })
+    app2.picker.view.push(0u64)
+    app2.picker.selected = 0u64
+    app2.picker.preview_is_dir = true
+    app2.picker.preview_path = "/home/tester/pics".clone()
+    draw_frame(mut app2, mut u)
+    let czh = screen_all(u)
+    assert czh.contains("选择配置目录") && czh.contains("pics")
+    assert czh.contains("Space 选定此路径") && czh.contains("按 Enter 进入目录")
+    app2.lang = Lang.En
+    app2.cfg.lang = Lang.En
+    draw_frame(mut app2, mut u)
+    let cen = screen_all(u)
+    assert cen.contains("Choose config dir") && cen.contains("Enter")
+    assert cen.contains("Folder") && cen.contains("Use this path")
+}

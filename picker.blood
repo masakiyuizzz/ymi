@@ -34,6 +34,7 @@ pub struct PickerState {
     preview_modified: str,
     preview_has_alpha: bool,
     preview_image: image.Image,
+    only_dirs: bool,
 }
 
 /// 新建空弹窗状态。
@@ -61,6 +62,7 @@ pub fn picker_new() -> PickerState {
         preview_modified: "",
         preview_has_alpha: false,
         preview_image: image.Image { w: 1u32, h: 1u32, pixels: [0u8, 0, 0, 0] },
+        only_dirs: false,
     }
 }
 
@@ -216,6 +218,17 @@ pub fn picker_load_dir(mut p: PickerState, dir: str) -> bool needs { std.sys.Fs,
     p.cwd = dir.clone()
     p.filter = ""
     p.all = list_dir_items(dir)
+    if p.only_dirs {
+        let only = Vec.with_capacity<DirItem>(p.all.len())
+        let k = 0u64
+        while k < p.all.len() {
+            if p.all[k].is_dir {
+                only.push(DirItem { name: p.all[k].name.clone(), path: p.all[k].path.clone(), is_dir: true, ext: "", is_parent: false })
+            }
+            k += 1u64
+        }
+        p.all = only
+    }
     p.parent_items.clear()
     let parent = parent_dir(dir)
     if !parent.is_empty() && parent != dir {

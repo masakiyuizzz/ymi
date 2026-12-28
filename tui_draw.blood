@@ -141,7 +141,7 @@ pub fn draw_frame(mut app: App, mut u: terminal.Screen) {
     draw_viewer_base(app, mut u.grid, base_c, modal_open, overlay_covers)
     if app.modal is .Picker {
         draw_picker_modal(mut app, mut u.grid, c, app.mono_cells)
-        draw_hints_picker(app, mut u.grid, c)
+        if app.picker_config_mode { draw_hints_config_dir(app, mut u.grid, c) } else { draw_hints_picker(app, mut u.grid, c) }
     } else if app.modal is .Help {
         draw_help_modal(app, mut u.grid, c)
         draw_hints_help(app, mut u.grid, c)
@@ -417,6 +417,16 @@ fn draw_hints_help(app: App, mut g: terminal.Grid, c: Colors) {
     let _ = hint_item(mut g, mut_x, y, max_x, c, "s", tr(app.lang, "设置", "Settings"), mut_x == x0)
 }
 
+fn draw_hints_config_dir(app: App, mut g: terminal.Grid, c: Colors) {
+    let (y, x0, max_x) = hints_row_begin(app, mut g, c)
+    let mut_x = x0
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "↑↓", tr(app.lang, "选择", "Select"), mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "Enter", tr(app.lang, "进入", "Open"), mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "Space", tr(app.lang, "选定此路径", "Use this path"), mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, tr(app.lang, "输入", "Type"), tr(app.lang, "筛选", "Filter"), mut_x == x0)
+    let _ = hint_item(mut g, mut_x, y, max_x, c, "Esc", tr(app.lang, "取消", "Cancel"), mut_x == x0)
+}
+
 // ---------- 选图弹窗 ----------
 
 fn draw_pane_header(mut g: terminal.Grid, c: Colors, x: u64, y: u64, w: u64, label: str, focused: bool) {
@@ -434,9 +444,17 @@ fn draw_picker_header(app: App, mut g: terminal.Grid, c: Colors, area: ui.tokens
     let right_text = if app.picker.message_code != 0u8 {
         picker_message_text(app.lang, app.picker.message_code)
     } else if !app.picker.filter.is_empty() {
-        tr(app.lang, "${app.picker.view.len()} / ${app.picker.all.len()} 项", "${app.picker.view.len()} / ${app.picker.all.len()} items")
+        if app.picker.only_dirs {
+            tr(app.lang, "${app.picker.view.len()} / ${app.picker.all.len()} 个目录", "${app.picker.view.len()} / ${app.picker.all.len()} dirs")
+        } else {
+            tr(app.lang, "${app.picker.view.len()} / ${app.picker.all.len()} 项", "${app.picker.view.len()} / ${app.picker.all.len()} items")
+        }
     } else {
-        tr(app.lang, "${app.picker.all.len()} 项", "${app.picker.all.len()} items")
+        if app.picker.only_dirs {
+            tr(app.lang, "${app.picker.all.len()} 个目录", "${app.picker.all.len()} dirs")
+        } else {
+            tr(app.lang, "${app.picker.all.len()} 项", "${app.picker.all.len()} items")
+        }
     }
     let rw = text_cols(right_text)
     let rx = if x0 + w > rw + 1u64 { x0 + w - rw - 1u64 } else { x0 }
@@ -497,12 +515,14 @@ fn draw_mid_pane(mut app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Are
         } else if !app.picker.filter.is_empty() {
             tr(app.lang, "没有匹配的条目", "No matching entries")
         } else {
-            tr(app.lang, "此目录没有图片", "No images in this directory")
+            if app.picker.only_dirs { tr(app.lang, "此目录没有子目录", "No subdirectories") } else { tr(app.lang, "此目录没有图片", "No images in this directory") }
         }
         let cy = y0 + if h > 1u64 { h / 2u64 - 1u64 } else { 0u64 }
         put_centered(mut g, x0, w, cy, msg, cell_bold(c.muted, c.modal))
         if h >= 3u64 {
-            let sub = if !app.picker.filter.is_empty() { tr(app.lang, "退格键修改筛选 · Esc 关闭", "Backspace edits filter · Esc closes") } else { tr(app.lang, "按 ← 返回上级目录", "Press ← to go to parent") }
+            let sub = if !app.picker.filter.is_empty() {
+                if app.picker_config_mode { tr(app.lang, "退格键修改筛选 · Esc 取消", "Backspace edits filter · Esc cancels") } else { tr(app.lang, "退格键修改筛选 · Esc 关闭", "Backspace edits filter · Esc closes") }
+            } else { tr(app.lang, "按 ← 返回上级目录", "Press ← to go to parent") }
             put_centered(mut g, x0, w, cy + 1u64, sub, cell_style(c.dim, c.modal))
         }
         return
@@ -595,7 +615,8 @@ fn draw_preview_pane(app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Are
     if w == 0u64 || h == 0u64 { return }
     let cur_opt = picker_current_index(app.picker)
     if cur_opt is .None {
-        put_centered(mut g, x0, w, y0 + h / 2u64, tr(app.lang, "未选择条目", "No item selected"), cell_style(c.dim, c.modal))
+        let msg = if app.picker_config_mode { tr(app.lang, "按 Space 选定此路径", "Press Space to use this path") } else { tr(app.lang, "未选择条目", "No item selected") }
+        put_centered(mut g, x0, w, y0 + h / 2u64, msg, cell_style(c.dim, c.modal))
         return
     }
     let cur = cur_opt ?? 0u64
@@ -606,7 +627,9 @@ fn draw_preview_pane(app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Are
         put_centered(mut g, x0, w, start, "▸", cell_bold(c.amber, c.modal))
         put_centered(mut g, x0, w, start + 1u64, name, cell_bold(c.strong, c.modal))
         put_centered(mut g, x0, w, start + 2u64, tr(app.lang, "文件夹", "Folder"), cell_style(c.muted, c.modal))
-        if h > lines { put_centered(mut g, x0, w, start + 3u64, tr(app.lang, "按 Enter 进入目录", "Press Enter to open"), cell_style(c.accent, c.modal)) }
+        if h > lines {
+            put_centered(mut g, x0, w, start + 3u64, tr(app.lang, "按 Enter 进入目录", "Press Enter to open"), cell_style(c.accent, c.modal))
+        }
         return
     }
     if app.picker.preview_failed {
@@ -671,7 +694,7 @@ fn draw_picker_modal(mut app: App, mut g: terminal.Grid, c: Colors, use_ascii: b
     fill_bg(mut g, m, c.modal)
     terminal.draw_box(mut g, m, terminal.Border.Rounded, cell_style(c.border_hot, c.modal))
     let top_limit = m.x.to_u64() + m.w.to_u64() - 3u64
-    let title = tr(app.lang, " ◆ 选择图片 ", " ◆ Select image ")
+    let title = if app.picker_config_mode { tr(app.lang, " ◆ 选择配置目录 ", " ◆ Choose config dir ") } else { tr(app.lang, " ◆ 选择图片 ", " ◆ Select image ") }
     let title_x = m.x.to_u64() + 3u64
     let _ = put_at(mut g, title_x, m.y.to_u64(), top_limit, title, cell_bold(c.accent, c.modal))
     // 顶边右侧筛选摘要
@@ -834,18 +857,19 @@ fn draw_settings_modal(app: App, mut g: terminal.Grid, c: Colors) {
     let w = max_x - x0
     let y0 = m.y.to_u64() + 2u64
     let y_end = m.y.to_u64() + m.h.to_u64() - 1u64
-    let labels: [str; 4] = if app.lang is .Zh {
-        ["语言", "缓存保存时间", "缓存上限", "自动清理周期"]
+    let labels: [str; 5] = if app.lang is .Zh {
+        ["语言", "缓存保存时间", "缓存上限", "自动清理周期", "配置目录"]
     } else {
-        ["Language", "Cache retention", "Cache limit", "Auto cleanup"]
+        ["Language", "Cache retention", "Cache limit", "Auto cleanup", "Config dir"]
     }
     let ttl_txt = span_text(app.lang, app.cfg.cache_ttl_secs, "永久", "Never")
     let max_txt = cache_limit_text(app.lang, app.cfg.cache_max_bytes)
     let clean_txt = span_text(app.lang, app.cfg.cache_cleanup_secs, "关闭", "Off")
-    let values: [str; 4] = [lang_native_name(app.cfg.lang), ttl_txt, max_txt, clean_txt]
+    let cfg_dir_txt = home_short(parent_dir(app.cfg_path), app.home)
+    let values: [str; 5] = [lang_native_name(app.cfg.lang), ttl_txt, max_txt, clean_txt, cfg_dir_txt]
     let label_w = std.num.min<u64>(24u64, std.num.max<u64>(12u64, w / 2u64))
     let ri = 0u64
-    while ri < 4u64 && y0 + ri < y_end {
+    while ri < 5u64 && y0 + ri < y_end {
         let y = y0 + ri
         let selected = ri == app.settings_sel
         if selected {
@@ -865,12 +889,12 @@ fn draw_settings_modal(app: App, mut g: terminal.Grid, c: Colors) {
         }
         ri += 1u64
     }
-    let info_y = y0 + 6u64
+    let info_y = y0 + 7u64
     if info_y >= y_end { return }
     let cfg_label = tr(app.lang, "配置文件", "Config file")
     let cache_label = tr(app.lang, "缓存目录", "Cache dir")
     let usage_label = tr(app.lang, "缓存用量", "Cache use")
-    let cfg_path = home_short(config_file_path(app.home), app.home)
+    let cfg_path = home_short(app.cfg_path, app.home)
     let cache_path = home_short(cache_dir_path(app.home), app.home)
     let usage_txt = tr(app.lang, "${app.cache_files} 个文件 · ${human_size(app.cache_bytes)}", "${app.cache_files} files · ${human_size(app.cache_bytes)}")
     let line_w = label_w + 2u64
@@ -889,7 +913,11 @@ fn draw_settings_modal(app: App, mut g: terminal.Grid, c: Colors) {
     let _ = line_w
     let note_y = info_y + 4u64
     if note_y < y_end {
-        let adjust = tr(app.lang, "← → / Enter 切换当前项 · 修改立即保存", "← → / Enter change value · changes save immediately")
+        let adjust = if app.settings_sel == 4u64 {
+            tr(app.lang, "Enter 选择配置目录（yazi 弹窗 · 进入目标后 Space 确认）", "Enter choose config dir (yazi picker · Space confirms inside)")
+        } else {
+            tr(app.lang, "← → / Enter 切换当前项 · 修改立即保存", "← → / Enter change value · changes save immediately")
+        }
         let _ = put_at(mut g, x0, note_y, max_x, fit_cols(adjust, max_x - x0), cell_style(c.dim, c.modal))
     }
     if app.settings_show_cleared && note_y + 1u64 < y_end {
@@ -900,6 +928,11 @@ fn draw_settings_modal(app: App, mut g: terminal.Grid, c: Colors) {
         let msg = tr(app.lang, "配置保存失败，请检查写入权限", "Failed to save config; check write permission")
         let _ = put_at(mut g, x0, note_y + 1u64, max_x, fit_cols(msg, max_x - x0), cell_bold(c.red, c.modal))
     }
+    if !app.settings_migrated_to.is_empty() && note_y + 2u64 < y_end {
+        let short = home_short(app.settings_migrated_to, app.home)
+        let msg = tr(app.lang, "配置已迁移到 $short", "Config migrated to $short")
+        let _ = put_at(mut g, x0, note_y + 2u64, max_x, fit_cols(msg, max_x - x0), cell_bold(c.green, c.modal))
+    }
 }
 
 fn draw_hints_settings(app: App, mut g: terminal.Grid, c: Colors) {
@@ -907,6 +940,7 @@ fn draw_hints_settings(app: App, mut g: terminal.Grid, c: Colors) {
     let mut_x = x0
     mut_x = hint_item(mut g, mut_x, y, max_x, c, "↑↓", tr(app.lang, "选择", "Select"), mut_x == x0)
     mut_x = hint_item(mut g, mut_x, y, max_x, c, "←→", tr(app.lang, "调整", "Adjust"), mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "Enter", tr(app.lang, "配置目录", "Config dir"), mut_x == x0)
     mut_x = hint_item(mut g, mut_x, y, max_x, c, "c", tr(app.lang, "清理缓存", "Clear cache"), mut_x == x0)
     let _ = hint_item(mut g, mut_x, y, max_x, c, "Esc", tr(app.lang, "关闭", "Close"), mut_x == x0)
 }

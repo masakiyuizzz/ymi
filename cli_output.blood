@@ -265,7 +265,7 @@ pub fn help_text(lang: Lang, plain: bool) -> str {
     let env_line = tr(lang, "  环境变量  YMI_PROTOCOL 指定默认协议 · YMI_PLAIN=1 或 --plain 关闭彩色样式", "  Environment  YMI_PROTOCOL default protocol · YMI_PLAIN=1 or --plain disables color")
     out.push(cli_paint(plain, c.dim, false, false, env_line))
     out.push("\n")
-    let paths_line = tr(lang, "  配置文件 ~/.config/ym/ymi · 缓存目录 ~/Pictures/ymi", "  Config ~/.config/ym/ymi · Cache ~/Pictures/ymi")
+    let paths_line = tr(lang, "  配置文件 ~/.config/ym/ymi/config.toml · 缓存目录 ~/Pictures/ymi", "  Config ~/.config/ym/ymi/config.toml · Cache ~/Pictures/ymi")
     out.push(cli_paint(plain, c.dim, false, false, paths_line))
     out.push("\n")
     out

@@ -22,6 +22,8 @@ pub struct App {
     vt: ViewTransform,
     load_error: str,
     picker: PickerState,
+    saved_picker: PickerState,
+    picker_config_mode: bool,
     modal: ModalKind,
     protocol: Protocol,
     protocol_override: Option<Protocol>,
@@ -46,10 +48,12 @@ pub struct App {
     mono_cells: bool,
     lang: Lang,
     cfg: Config,
+    cfg_path: str,
     settings_sel: u64,
     settings_back: ModalKind,
     settings_cleared: u64,
     settings_show_cleared: bool,
+    settings_migrated_to: str,
     settings_save_failed: bool,
     cache_files: u64,
     cache_bytes: u64,
@@ -72,6 +76,8 @@ fn app_new(cols: u16, rows: u16, override: Option<Protocol>, home: str) -> App {
         vt: ViewTransform {},
         load_error: "",
         picker: picker_new(),
+        saved_picker: picker_new(),
+        picker_config_mode: false,
         modal: ModalKind.None,
         protocol: Protocol.Half,
         protocol_override: override,
@@ -96,10 +102,12 @@ fn app_new(cols: u16, rows: u16, override: Option<Protocol>, home: str) -> App {
         mono_cells: false,
         lang: Lang.Zh,
         cfg: Config {},
+        cfg_path: config_file_path(home),
         settings_sel: 0u64,
         settings_back: ModalKind.None,
         settings_cleared: 0u64,
         settings_show_cleared: false,
+        settings_migrated_to: "",
         settings_save_failed: false,
         cache_files: 0u64,
         cache_bytes: 0u64,
@@ -196,6 +204,8 @@ fn app_select_sibling(mut app: App, delta: i64) needs { std.sys.Fs } {
 }
 
 fn app_open_picker(mut app: App, dir: str, select_path: str) needs { std.sys.Fs, std.sys.Clock } {
+    app.picker.only_dirs = false
+    app.picker_config_mode = false
     let ok = picker_open_at(mut app.picker, dir, select_path)
     let _ = ok
     app.modal = ModalKind.Picker
@@ -279,8 +289,13 @@ fn viewer_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
 
 fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, std.sys.Clock } {
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
-    if ctrl && (code == 's' || code == 'S') {
+    if !app.picker_config_mode && ctrl && (code == 's' || code == 'S') {
         app_open_settings(mut app)
+        return
+    }
+    if app.picker_config_mode && code == ' ' {
+        let target = app.picker.cwd.clone()
+        app_apply_config_migration(mut app, target)
         return
     }
     if code == terminal.KEY_ESCAPE {
@@ -288,8 +303,12 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
             picker_set_filter(mut app.picker, "")
             picker_preview_changed(mut app)
         } else {
-            app.modal = ModalKind.None
-            app.picker_overlay_key += 1u64
+            if app.picker_config_mode {
+                app_close_config_dir_picker(mut app)
+            } else {
+                app.modal = ModalKind.None
+                app.picker_overlay_key += 1u64
+            }
         }
         return
     }
@@ -330,8 +349,12 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
         return
     }
     if code == terminal.KEY_TAB {
-        app.modal = ModalKind.None
-        app.picker_overlay_key += 1u64
+        if app.picker_config_mode {
+            app_close_config_dir_picker(mut app)
+        } else {
+            app.modal = ModalKind.None
+            app.picker_overlay_key += 1u64
+        }
         return
     }
     if ctrl && code == 'u' { picker_set_filter(mut app.picker, ""); picker_preview_changed(mut app); return }
@@ -359,6 +382,7 @@ fn app_open_settings(mut app: App) needs { std.sys.Fs } {
     app.settings_sel = 0u64
     app.settings_cleared = 0u64
     app.settings_show_cleared = false
+    app.settings_migrated_to = ""
     app.settings_save_failed = false
     app_refresh_cache_stats(mut app)
     app.picker_overlay_key += 1u64
@@ -374,13 +398,14 @@ fn app_settings_close(mut app: App) {
 }
 
 fn settings_step(mut app: App, delta: i64) {
-    let n = 4i64
+    let n = 5i64
     let next = (app.settings_sel.to_i64() + delta) % n
     let bounded = if next < 0i64 { next + n } else { next }
     app.settings_sel = bounded.to_u64()
 }
 
 fn settings_adjust(mut app: App, forward: bool) needs { std.sys.Fs, std.sys.Clock } {
+    if app.settings_sel >= 4u64 { return }
     let before_lang = app.cfg.lang
     let before_ttl = app.cfg.cache_ttl_secs
     let before_max = app.cfg.cache_max_bytes
@@ -395,7 +420,8 @@ fn settings_adjust(mut app: App, forward: bool) needs { std.sys.Fs, std.sys.Cloc
         app.cfg.cache_cleanup_secs = cycle_option(app.cfg.cache_cleanup_secs, CLEANUP_OPTIONS, forward)
     }
     app.settings_show_cleared = false
-    app.settings_save_failed = !save_config(config_file_path(app.home), app.cfg)
+    app.settings_migrated_to = ""
+    app.settings_save_failed = !save_config(app.cfg_path, app.cfg)
     app.lang = app.cfg.lang
     let cache_changed = app.cfg.cache_ttl_secs != before_ttl || app.cfg.cache_max_bytes != before_max || app.cfg.cache_cleanup_secs != before_clean
     if cache_changed || app.cfg.lang != before_lang {
@@ -410,14 +436,63 @@ fn settings_key(mut app: App, code: u32) needs { std.sys.Fs, std.sys.Clock } {
     if code == terminal.KEY_ESCAPE || code == 'q' { app_settings_close(mut app); return }
     if code == terminal.KEY_UP { settings_step(mut app, -1i64); return }
     if code == terminal.KEY_DOWN { settings_step(mut app, 1i64); return }
+    if app.settings_sel == 4u64 {
+        if code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT || code == terminal.KEY_ENTER || code == ' ' {
+            app_open_config_dir_picker(mut app)
+        }
+        return
+    }
     if code == terminal.KEY_LEFT { settings_adjust(mut app, false); return }
     if code == terminal.KEY_RIGHT || code == terminal.KEY_ENTER || code == ' ' { settings_adjust(mut app, true); return }
     if code == 'c' || code == 'C' {
         app.settings_cleared = cache_clear(cache_dir_path(app.home))
         app.settings_show_cleared = true
+        app.settings_migrated_to = ""
         app.settings_save_failed = false
         app_refresh_cache_stats(mut app)
         return
+    }
+}
+
+fn app_open_config_dir_picker(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
+    let cur_dir = parent_dir(app.cfg_path)
+    let dir = if cur_dir.is_empty() { app.home.clone() } else { cur_dir }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+    std.mem.swap(mut app.picker, mut app.saved_picker)
+    let _ = std.mem.replace(mut app.picker, picker_new())
+    app.picker.only_dirs = true
+    let _ = picker_open_at(mut app.picker, dir, "")
+    app.picker_config_mode = true
+    app.modal = ModalKind.Picker
+    app.settings_migrated_to = ""
+    app.picker_overlay_key += 1u64
+    app.drag_active = false
+}
+
+fn app_close_config_dir_picker(mut app: App) {
+    std.mem.swap(mut app.picker, mut app.saved_picker)
+    app.picker_config_mode = false
+    app.modal = ModalKind.Settings
+    app.picker_overlay_key += 1u64
+}
+
+fn app_apply_config_migration(mut app: App, target_dir: str) needs { std.sys.Fs } {
+    let target = std.path.normalize(target_dir)
+    let cur = std.path.normalize(app.cfg_path)
+    let target_file = join_path(target, CONFIG_FILE_NAME)
+    if target_file == cur {
+        app.settings_migrated_to = target_file
+        app_close_config_dir_picker(mut app)
+        return
+    }
+    let res = migrate_config_dir(app.home, app.cfg_path, target, app.cfg)
+    if res is .Some(np) {
+        app.cfg_path = np.clone()
+        app.settings_migrated_to = np
+        app_close_config_dir_picker(mut app)
+    } else {
+        app.picker.message_code = 2u8
+        app.picker_overlay_key += 1u64
     }
 }
 
@@ -425,14 +500,20 @@ fn picker_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
     let cols = app.cols
     let rows = app.rows
     if small_screen(cols, rows) {
-        if kind == terminal.MOUSE_PRESS { app.modal = ModalKind.None; app.picker_overlay_key += 1u64 }
+        if kind == terminal.MOUSE_PRESS {
+            if app.picker_config_mode { app_close_config_dir_picker(mut app) }
+            else { app.modal = ModalKind.None; app.picker_overlay_key += 1u64 }
+        }
         return
     }
     let L = modal_layout(cols, rows)
     let m = L.modal
     let inside = col >= m.x.to_u32() && col < (m.x + m.w).to_u32() && row >= m.y.to_u32() && row < (m.y + m.h).to_u32()
     if !inside {
-        if kind == terminal.MOUSE_PRESS { app.modal = ModalKind.None; app.picker_overlay_key += 1u64 }
+        if kind == terminal.MOUSE_PRESS {
+            if app.picker_config_mode { app_close_config_dir_picker(mut app) }
+            else { app.modal = ModalKind.None; app.picker_overlay_key += 1u64 }
+        }
         return
     }
     if kind == terminal.MOUSE_SCROLL_UP { picker_step(mut app.picker, -1i64); picker_preview_changed(mut app); return }
@@ -704,7 +785,7 @@ fn sync_overlay(mut app: App, mut h: terminal.Host) -> bool needs { terminal.Hos
 }
 
 /// 交互式 TUI 入口：打开宿主、探测图形协议并运行事件循环。
-pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plain: bool, cfg: Config) -> u8
+pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plain: bool, cfg: Config, cfg_path: str) -> u8
     needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     let h = terminal.Host.open_options(terminal.HostOptions { mouse: true, kitty: true, probes: true, inline: 0 })
     if !h.is_tty() {
@@ -736,9 +817,10 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
     }
     let ws1 = h.size()
     let metrics1 = metrics_from_host(ws1, metrics0)
-    let home = std.sys.Env.var("HOME") ?? ""
+    let home = home_dir()
     let app = app_new(u.cols, u.rows, protocol, home)
     app_apply_config(mut app, cfg)
+    app.cfg_path = cfg_path.clone()
     app.cell_w = metrics1.cell_w
     app.cell_h = metrics1.cell_h
     app.protocol = match protocol { .Some(p) => p, .None => auto_protocol(u.caps, true, env_kitty_hint(), env_iterm_hint()) }

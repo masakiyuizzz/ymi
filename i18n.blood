@@ -50,6 +50,7 @@ pub fn load_error_text(lang: Lang, code: str) -> str {
 /// 选图目录打开失败的提示。
 pub fn picker_message_text(lang: Lang, code: u8) -> str {
     if code == 1u8 { return tr(lang, "无法打开该目录", "Cannot open this directory") }
+    if code == 2u8 { return tr(lang, "目标目录已有 config.toml 或不可写，未迁移", "Target already has config.toml or is not writable; not migrated") }
     ""
 }
 
@@ -67,16 +68,29 @@ pub fn protocol_badge_lang(lang: Lang, p: Protocol) -> str {
     }
 }
 
-/// 配置路径：`~/.config/ym/ymi`。
+/// 配置目录名称与文件名。
+pub const CONFIG_DIR_NAME: str = "ymi"
+pub const CONFIG_FILE_NAME: str = "config.toml"
+pub const CONFIG_POINTER_NAME: str = ".config_dir"
+
+/// 默认配置目录：`~/.config/ym/ymi/`（兼容旧版同路径文件，启动时迁移为目录）。
+pub fn default_config_dir(home: str) -> str {
+    join_path(join_path(join_path(home, ".config"), "ym"), CONFIG_DIR_NAME)
+}
+
+/// 默认配置文件：`~/.config/ym/ymi/config.toml`。
 pub fn config_file_path(home: str) -> str {
-    if home.is_empty() { return ".config/ym/ymi" }
-    join_path(home, ".config/ym/ymi")
+    join_path(default_config_dir(home), CONFIG_FILE_NAME)
+}
+
+/// 自定义配置目录的引导文件：`~/.config/ym/ymi/.config_dir`。
+pub fn config_pointer_path(home: str) -> str {
+    join_path(default_config_dir(home), CONFIG_POINTER_NAME)
 }
 
 /// 缓存目录：`~/Pictures/ymi`。
 pub fn cache_dir_path(home: str) -> str {
-    if home.is_empty() { return "Pictures/ymi" }
-    join_path(home, "Pictures/ymi")
+    join_path(join_path(home, "Pictures"), "ymi")
 }
 
 /// 时长文本（用于设置界面）。

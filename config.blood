@@ -24,6 +24,14 @@ fn parse_u64_opt(v: str) -> Option<u64> {
     }
 }
 
+fn unquote(v: str) -> str {
+    let t = v.trim()
+    if t.len() >= 2u64 && ((t.starts_with("\"") && t.ends_with("\"")) || (t.starts_with("'") && t.ends_with("'"))) {
+        return t[1u64..t.len() - 1u64].clone()
+    }
+    t.clone()
+}
+
 /// 读取配置文件；不存在或内容不合法时回退到默认值。
 pub fn load_config(path: str) -> Config needs { std.sys.Fs } {
     let cfg = Config {}
@@ -37,7 +45,7 @@ pub fn load_config(path: str) -> Config needs { std.sys.Fs } {
         let eq = t.find("=") ?? 999999u64
         if eq >= t.len() { continue }
         let key = t[0..eq].trim()
-        let value = t[eq + 1u64..t.len()].trim()
+        let value = unquote(t[eq + 1u64..t.len()])
         if key == "language" || key == "lang" {
             if parse_lang(value) is .Some(l) { cfg.lang = l }
         } else if key == "cache_ttl_hours" {
@@ -60,7 +68,7 @@ pub fn load_config(path: str) -> Config needs { std.sys.Fs } {
 /// 写入配置文件（自动创建父目录，原子替换）。
 pub fn save_config(path: str, cfg: Config) -> bool needs { std.sys.Fs } {
     let parent = parent_dir(path)
-    let out = "version=1\nlanguage=${lang_code(cfg.lang)}\ncache_ttl_hours=${cfg.cache_ttl_secs / 3600u64}\ncache_max_mb=${cfg.cache_max_bytes / 1048576u64}\ncache_cleanup_hours=${cfg.cache_cleanup_secs / 3600u64}\n"
+    let out = "# ymi preferences\nversion = 1\nlanguage = \"${lang_code(cfg.lang)}\"\ncache_ttl_hours = ${cfg.cache_ttl_secs / 3600u64}\ncache_max_mb = ${cfg.cache_max_bytes / 1048576u64}\ncache_cleanup_hours = ${cfg.cache_cleanup_secs / 3600u64}\n"
     try {
         if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
         std.sys.Fs.write_atomic(path, std.bytes.of_str(out))?
@@ -68,6 +76,77 @@ pub fn save_config(path: str, cfg: Config) -> bool needs { std.sys.Fs } {
     } catch {
         std.sys.IoError { .. } => false,
     }
+}
+
+fn path_is_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.lstat(path)?.kind is .File } catch { std.sys.IoError { .. } => false }
+}
+
+/// 自动迁移旧版 `~/.config/ym/ymi` 单文件到 `~/.config/ym/ymi/config.toml`。
+pub fn migrate_legacy_config(home: str) -> bool needs { std.sys.Fs } {
+    let old_path = default_config_dir(home)
+    if !path_is_file(old_path) { return false }
+    let old_text = try { std.sys.Fs.read_text(old_path)? } catch {
+        std.sys.IoError { .. } => return false,
+        std.Malformed { .. } => return false,
+    }
+    let cfg = load_config(old_path)
+    let removed = try { std.sys.Fs.remove(old_path)?; true } catch { std.sys.IoError { .. } => false }
+    if !removed { return false }
+    let new_file = config_file_path(home)
+    if save_config(new_file, cfg) { return true }
+    // 保存失败时恢复旧文件，避免丢配置。
+    let _ = try { std.sys.Fs.remove_tree(default_config_dir(home))?; true } catch { std.sys.IoError { .. } => false }
+    let _ = try { std.sys.write_text(old_path, old_text)?; true } catch { std.sys.IoError { .. } => false }
+    false
+}
+
+/// 解析当前生效的配置文件路径：迁移旧文件，并支持 `.config_dir` 指向自定义目录。
+pub fn resolve_config_file(home: str) -> str needs { std.sys.Fs } {
+    let default_dir = default_config_dir(home)
+    if path_is_file(default_dir) { let _ = migrate_legacy_config(home) }
+    if path_is_file(default_dir) { return default_dir }
+    let pointer = config_pointer_path(home)
+    let raw_opt: Option<str> = try { Option.Some(std.sys.Fs.read_text(pointer)?) } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+    }
+    if raw_opt is .Some(raw) {
+        let custom = raw.trim()
+        if !custom.is_empty() { return join_path(custom, CONFIG_FILE_NAME) }
+    }
+    config_file_path(home)
+}
+
+/// 把当前配置迁移到指定目录；目标已有其他 `config.toml` 时拒绝覆盖。
+pub fn migrate_config_dir(home: str, current_path: str, target_dir: str, cfg: Config) -> Option<str> needs { std.sys.Fs } {
+    let target = std.path.normalize(target_dir)
+    let cur = std.path.normalize(current_path)
+    let target_file = join_path(target, CONFIG_FILE_NAME)
+    if target_file == cur { return .Some(target_file) }
+    if path_is_file(target_file) { return .None }
+    if !save_config(target_file, cfg) { return .None }
+    let default_dir = std.path.normalize(default_config_dir(home))
+    let pointer = join_path(default_dir, CONFIG_POINTER_NAME)
+    let target_is_default = target == default_dir
+    let pointer_ok = try {
+        if target_is_default {
+            let _ = try { std.sys.Fs.remove(pointer)?; true } catch { std.sys.IoError { .. } => false }
+            true
+        } else {
+            std.sys.Fs.make_dir_all(default_dir)?
+            std.sys.Fs.write_atomic(pointer, std.bytes.of_str(target))?
+            true
+        }
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !pointer_ok {
+        let _ = try { std.sys.Fs.remove(target_file)?; true } catch { std.sys.IoError { .. } => false }
+        return .None
+    }
+    let _ = try { std.sys.Fs.remove(cur)?; true } catch { std.sys.IoError { .. } => false }
+    .Some(target_file)
 }
 
 /// 在预设数组中循环切换；当前值不在预设中时按方向落到首/尾项。

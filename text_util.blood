@@ -37,48 +37,25 @@ pub fn contains_fold(haystack: str, needle: str) -> bool {
 
 /// 路径最后一段的文件名或目录名。
 pub fn base_name(path: str) -> str {
-    let end = path.len()
-    while end > 1u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }
-    let start = end
-    while start > 0u64 && path.byte(start - 1u64) != '/' { start -= 1u64 }
-    path[start..end].clone()
+    if std.path.file_name_view(path) is .Some(v) { return v.to_owned() }
+    ""
 }
 
 /// 父目录；已是根目录时返回空串。
 pub fn parent_dir(path: str) -> str {
-    let end = path.len()
-    if end <= 1u64 { return "" }
-    while end > 1u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }
-    let start = end
-    while start > 0u64 && path.byte(start - 1u64) != '/' { start -= 1u64 }
-    if start == 0u64 { return "" }
-    let cut = start - 1u64
-    while cut > 0u64 && path.byte(cut - 1u64) == '/' { cut -= 1u64 }
-    if cut == 0u64 { return "/" }
-    path[0..cut].clone()
+    if std.path.parent_view(path) is .Some(v) { return v.to_owned() }
+    ""
 }
 
 /// 拼接目录与条目名。
 pub fn join_path(dir: str, name: str) -> str {
-    if dir.is_empty() { return name.clone() }
-    if dir == "/" { return "/$name" }
-    if dir.byte(dir.len() - 1u64) == '/' { return "$dir$name" }
-    "$dir/$name"
+    std.path.join(dir, name)
 }
 
 /// 扩展名（小写、不含点）；无扩展名时返回空串。
 pub fn extension_of(name: str) -> str {
-    let start = 0u64
-    let i = 0u64
-    let dot = 0u64
-    while i < name.len() {
-        let b = name.byte(i)
-        if b == '/' { start = i + 1u64; dot = 0u64 }
-        else if b == '.' && i > start { dot = i }
-        i += 1u64
-    }
-    if dot == 0u64 { return "" }
-    ascii_lower(name[dot + 1u64..name.len()])
+    if std.path.extension_view(name) is .Some(v) { return ascii_lower(v.to_owned()) }
+    ""
 }
 
 /// 是否为内置图像解码器支持的扩展名。
@@ -87,12 +64,27 @@ pub fn is_image_name(name: str) -> bool {
     e == "png" || e == "jpg" || e == "jpeg" || e == "gif" || e == "webp" || e == "bmp" || e == "qoi" || e == "ppm"
 }
 
+/// 当前用户主目录：优先 HOME，其次 Windows 的 USERPROFILE / HOMEDRIVE+HOMEPATH。
+pub fn home_dir() -> str needs { std.sys.Env } {
+    let h = std.sys.Env.var("HOME") ?? ""
+    if !h.is_empty() { return h }
+    let u = std.sys.Env.var("USERPROFILE") ?? ""
+    if !u.is_empty() { return u }
+    let d = std.sys.Env.var("HOMEDRIVE") ?? ""
+    let p = std.sys.Env.var("HOMEPATH") ?? ""
+    if !d.is_empty() || !p.is_empty() { return "$d$p" }
+    ""
+}
+
 /// 尝试把开头的 `~` 展开为 HOME。
 pub fn expand_home(path: str) -> str needs { std.sys.Env } {
-    let home = std.sys.Env.var("HOME") ?? ""
+    let home = home_dir()
     if home.is_empty() { return path.clone() }
     if path == "~" { return home }
-    if path.starts_with("~/") { return "$home${path[1..path.len()]}" }
+    if path.starts_with("~/") || path.starts_with("~\\") {
+        let rest = path[2u64..path.len()].clone()
+        return std.path.join(home, rest)
+    }
     path.clone()
 }
 
@@ -100,7 +92,7 @@ pub fn expand_home(path: str) -> str needs { std.sys.Env } {
 pub fn home_short(path: str, home: str) -> str {
     if home.is_empty() { return path.clone() }
     if path == home { return "~" }
-    if path.starts_with(home) && path.len() > home.len() && path.byte(home.len()) == '/' {
+    if path.starts_with(home) && path.len() > home.len() && (path.byte(home.len()) == '/' || path.byte(home.len()) == '\\') {
         return "~${path[home.len()..path.len()]}"
     }
     path.clone()

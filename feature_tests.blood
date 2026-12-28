@@ -21,7 +21,8 @@ test "双语文本、配置工具与路径" {
     assert picker_message_text(Lang.En, 1u8) == "Cannot open this directory"
     assert protocol_badge_lang(Lang.Zh, Protocol.C256) == "256 色"
     assert protocol_badge_lang(Lang.En, Protocol.C256) == "256"
-    assert config_file_path("/Users/me") == "/Users/me/.config/ym/ymi"
+    assert default_config_dir("/Users/me") == "/Users/me/.config/ym/ymi"
+    assert config_file_path("/Users/me") == "/Users/me/.config/ym/ymi/config.toml"
     assert cache_dir_path("/Users/me") == "/Users/me/Pictures/ymi"
     assert span_text(Lang.En, 604800u64, "永久", "Never") == "7 d"
     assert span_text(Lang.Zh, 0u64, "永久", "Never") == "永久"
@@ -44,12 +45,75 @@ test "配置文件保存、读取与非法值回退" {
         assert back.lang is .En && back.cache_ttl_secs == 3600u64
         assert back.cache_max_bytes == 67108864u64 && back.cache_cleanup_secs == 21600u64
         let raw = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
-        assert raw.contains("language=en") && raw.contains("cache_ttl_hours=1")
-        assert raw.contains("cache_max_mb=64") && raw.contains("cache_cleanup_hours=6")
+        assert raw.contains("language = \"en\"") && raw.contains("cache_ttl_hours = 1")
+        assert raw.contains("cache_max_mb = 64") && raw.contains("cache_cleanup_hours = 6")
         try { std.sys.write_text(path, "language=xx\ncache_ttl_hours=oops\ncache_max_mb=999999999\n")? } catch { std.sys.IoError { .. } => assert false }
         let fallback = load_config(path)
         assert fallback.lang is .Zh && fallback.cache_ttl_secs == 604800u64
         assert fallback.cache_max_bytes == 268435456u64 && fallback.cache_cleanup_secs == 86400u64
+        let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+test "旧版单文件配置自动迁移并保留数值" {
+    provide { std.sys.SystemFs } {
+        let base = "/tmp/ymi_blood_test_legacy_cfg"
+        reset_test_dir(base)
+        let legacy = default_config_dir(base)
+        let parent = parent_dir(legacy)
+        try { std.sys.Fs.make_dir_all(parent)? } catch { std.sys.IoError { .. } => assert false }
+        let oldText = "version=1\nlanguage=en\ncache_ttl_hours=720\ncache_max_mb=1024\ncache_cleanup_hours=168\n"
+        try { std.sys.write_text(legacy, oldText)? } catch { std.sys.IoError { .. } => assert false }
+        let resolved = resolve_config_file(base)
+        assert resolved == config_file_path(base)
+        let migrated = load_config(resolved)
+        assert migrated.lang is .En && migrated.cache_ttl_secs == 2592000u64
+        assert migrated.cache_max_bytes == 1073741824u64 && migrated.cache_cleanup_secs == 604800u64
+        let stat_ok = try { std.sys.Fs.lstat(legacy)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+        assert stat_ok
+        let file_ok = try { std.sys.Fs.lstat(resolved)?.kind is .File } catch { std.sys.IoError { .. } => false }
+        assert file_ok
+        let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+test "配置目录迁移、位置记忆与覆盖保护" {
+    provide { std.sys.SystemFs } {
+        let base = "/tmp/ymi_blood_test_cfg_move"
+        reset_test_dir(base)
+        let default_file = config_file_path(base)
+        let cfg = Config { lang: Lang.En, cache_ttl_secs: 3600u64, cache_max_bytes: 67108864u64, cache_cleanup_secs: 21600u64 }
+        assert save_config(default_file, cfg)
+        let target = join_path(base, "custom_config")
+        try { std.sys.Fs.make_dir_all(target)? } catch { std.sys.IoError { .. } => assert false }
+        let moved = migrate_config_dir(base, default_file, target, cfg)
+        assert moved is .Some(_)
+        let new_file = moved ?? ""
+        assert new_file == join_path(target, CONFIG_FILE_NAME)
+        assert resolve_config_file(base) == new_file
+        let moved_cfg = load_config(new_file)
+        assert moved_cfg.lang is .En && moved_cfg.cache_ttl_secs == 3600u64
+        assert moved_cfg.cache_max_bytes == 67108864u64 && moved_cfg.cache_cleanup_secs == 21600u64
+        // 旧默认配置已被移走，默认目录只保留位置引导文件。
+        let old_gone = !(try { std.sys.Fs.exists(default_file)? } catch { std.sys.IoError { .. } => true })
+        assert old_gone
+        let pointer = try { std.sys.Fs.read_text(config_pointer_path(base))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        assert pointer.trim() == target
+        // 目标目录已有其他 config.toml 时拒绝覆盖（保护 ymp 等旧配置）。
+        let guarded = join_path(base, "guard")
+        try { std.sys.Fs.make_dir_all(guarded)? } catch { std.sys.IoError { .. } => assert false }
+        let guard_file = join_path(guarded, CONFIG_FILE_NAME)
+        try { std.sys.write_text(guard_file, "keep")? } catch { std.sys.IoError { .. } => assert false }
+        let refused = migrate_config_dir(base, new_file, guarded, cfg)
+        assert refused is .None
+        let guard_text = try { std.sys.Fs.read_text(guard_file)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        assert guard_text == "keep" && resolve_config_file(base) == new_file
+        // 迁回默认目录时移除引导文件。
+        let back = migrate_config_dir(base, new_file, default_config_dir(base), cfg)
+        assert back is .Some(_) && (back ?? "") == default_file
+        assert resolve_config_file(base) == default_file
+        let pointer_gone = !(try { std.sys.Fs.exists(config_pointer_path(base))? } catch { std.sys.IoError { .. } => true })
+        assert pointer_gone
         let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
     }
 }
@@ -83,6 +147,43 @@ test "设置项调整后立即保存配置" {
         assert app.cfg.cache_cleanup_secs == 0u64
         app_settings_close(mut app)
         assert app.modal is ModalKind.None
+        let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+test "设置中打开 yazi 目录弹窗并迁移配置" {
+    provide { std.sys.Host } {
+        let base = "/tmp/ymi_blood_test_tui_cfgpick"
+        reset_test_dir(base)
+        let target = join_path(base, "chosen")
+        try { std.sys.Fs.make_dir_all(target)? } catch { std.sys.IoError { .. } => assert false }
+        let app = app_new(100u16, 30u16, .None, base)
+        assert save_config(app.cfg_path, app.cfg)
+        // 从选图弹窗进入设置，保存原 picker 状态以便返回。
+        app.modal = ModalKind.Picker
+        app.picker.cwd = "/orig".clone()
+        app.picker.filter = "keep".clone()
+        app_open_settings(mut app)
+        assert app.modal is ModalKind.Settings && app.settings_back is .Picker
+        settings_step(mut app, 4i64)
+        assert app.settings_sel == 4u64
+        settings_key(mut app, terminal.KEY_ENTER)
+        assert app.modal is ModalKind.Picker && app.picker_config_mode && app.picker.only_dirs
+        // Esc 取消目录选择，回到设置。
+        picker_key(mut app, terminal.KEY_ESCAPE, 0u8, 0u64)
+        assert app.modal is ModalKind.Settings && !app.picker_config_mode
+        settings_key(mut app, terminal.KEY_ENTER)
+        let _ = picker_load_dir(mut app.picker, target)
+        assert app.picker.cwd == target && app.picker.only_dirs
+        // Space 确认当前目录并迁移配置。
+        picker_key(mut app, ' ', 0u8, 0u64)
+        assert app.modal is ModalKind.Settings && !app.picker_config_mode
+        assert app.cfg_path == join_path(target, CONFIG_FILE_NAME)
+        assert app.settings_migrated_to == app.cfg_path
+        assert resolve_config_file(base) == app.cfg_path
+        // 关闭设置后原选图弹窗状态仍然保留。
+        app_settings_close(mut app)
+        assert app.modal is ModalKind.Picker && app.picker.cwd == "/orig" && app.picker.filter == "keep"
         let _ = try { std.sys.Fs.remove_tree(base)?; true } catch { std.sys.IoError { .. } => false }
     }
 }
