@@ -1,7 +1,7 @@
 /// 命令行中英提示、版本卡片与帮助文本。
 namespace ymi_blood
 
-pub const APP_VERSION: str = "0.1.0"
+pub const APP_VERSION: str = "1.0.0"
 pub const BLOOD_VERSION: str = "0.0.25"
 
 /// 向标准错误打印带色标题和附加行。
@@ -100,7 +100,7 @@ pub fn version_long(lang: Lang, plain: bool) -> str {
     out.push("\n\n")
     let rows: [str; 7] = if lang is .Zh {
         [
-            "版本信息|0.1.0 · 正式版",
+            "版本信息|${APP_VERSION} · 稳定版",
             "编译工具|Blood 0.0.25 · 原生可执行文件",
             "显示协议|Kitty · iTerm2 · Sixel · 半块真彩 · 256 色 · 16 色 · ASCII",
             "图像格式|PNG · JPEG · GIF · WebP · BMP · QOI · PPM",
@@ -110,7 +110,7 @@ pub fn version_long(lang: Lang, plain: bool) -> str {
         ]
     } else {
         [
-            "Version|0.1.0 · Stable",
+            "Version|${APP_VERSION} · Stable",
             "Toolchain|Blood 0.0.25 · native executable",
             "Protocols|Kitty · iTerm2 · Sixel · half-block · 256 · 16 · ASCII",
             "Formats|PNG · JPEG · GIF · WebP · BMP · QOI · PPM",

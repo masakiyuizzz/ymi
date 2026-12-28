@@ -24,6 +24,8 @@
 | `src/tui_app.blood` | `App` 状态、按键/鼠标状态机、设置调整与保存、配置/缓存目录选择与迁移、`Host` + `Screen` 事件循环、双缓冲 Kitty 覆盖层同步、定期自动清理 |
 | `src/image_ops_tests.blood` `src/protocols_tests.blood` `src/cli_tests.blood` `src/tui_tests.blood` `src/feature_tests.blood` | 66 个单元/内存帧测试 |
 | `docs/` | 文档索引、专题页、`docs/assets/blood.svg` 标志与 `docs/assets/screenshots/` 截图 |
+| `releases/` | GitHub 发布元数据、v1.0.0 Release notes 与手动发布命令示例 |
+| `packaging/` | `build-release.sh` 二进制/源码打包脚本与说明；产物写入被忽略的 `dist/` |
 | `fixtures/` | 演示与测试图片（PNG/JPEG/GIF/WebP/BMP/QOI/PPM、透明图与损坏文件） |
 
 ## 关键设计

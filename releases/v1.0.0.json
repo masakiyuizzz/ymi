@@ -1,0 +1,37 @@
+{
+  "version": "1.0.0",
+  "tag": "v1.0.0",
+  "title": "ymi v1.0.0 — 稳定版",
+  "title_en": "ymi v1.0.0 — Stable Release",
+  "prerelease": false,
+  "latest": true,
+  "description": "A bilingual terminal image viewer in Blood: Kitty/Sixel/iTerm2/half-block rendering, yazi-style picker, chafa-compatible CLI, and render cache.",
+  "description_zh": "用 Blood 编写的双语终端图片查看器：Kitty/Sixel/iTerm2 高清渲染、yazi 风格选图弹窗、chafa 兼容 CLI 与渲染缓存。",
+  "topics": [
+    "blood-lang",
+    "terminal-image-viewer",
+    "image-viewer",
+    "kitty-graphics-protocol",
+    "sixel",
+    "iterm2",
+    "chafa",
+    "tui",
+    "cli",
+    "bilingual",
+    "yazi-style",
+    "render-cache"
+  ],
+  "release_notes": "releases/v1.0.0.md",
+  "artifacts_dir": "dist/v1.0.0",
+  "assets": [
+    "ymi-v1.0.0-macos-arm64.tar.gz",
+    "ymi-v1.0.0-macos-x64.tar.gz",
+    "ymi-v1.0.0-source.tar.gz",
+    "SHA256SUMS.txt"
+  ],
+  "other_targets": {
+    "linux-x64": "build with packaging/build-release.sh on Linux or with a GNU cross toolchain/sysroot",
+    "linux-arm64": "build on arm64 Linux or with an aarch64 cross toolchain",
+    "windows-x64": "build on Windows with MSVC toolchain/SDK; experimental in Blood 0.0.25"
+  }
+}

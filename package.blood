@@ -1,7 +1,7 @@
 /// ymi_blood：终端图片查看器 `ymi`。
 Package {
     name: "ymi_blood"
-    version: "0.1.0"
+    version: "1.0.0"
     src: "src"
     entry: "ymi_blood.main"
     toolchain: "0.0.25"

@@ -12,6 +12,8 @@
 | [`cross-platform.md`](cross-platform.md) | 跨平台兼容处理、Blood 目标支持与交叉编译结果 |
 | [`limitations.md`](limitations.md) | 已知限制与平台注意事项 |
 | [`history.md`](history.md) | Git 提交记录 |
+| [`releases/README.md`](../releases/README.md) | GitHub 简介、Topics、Release Tag/Title 与手动发布命令；v1.0.0 Release notes 与元数据 |
+| [`packaging/README.md`](../packaging/README.md) | 打包脚本、归档结构、校验与各平台构建说明 |
 
 ## 目录结构
 
@@ -25,6 +27,9 @@ ymi_blood/
 │   ├── assets/blood.svg            # Blood 标志图
 │   ├── assets/screenshots/         # PTY 输出转绘的界面截图
 │   └── *.md                        # 使用、配置、TUI、架构、测试、平台文档
+├── releases/                       # GitHub 发布元数据与 v1.0.0 Release notes
+├── packaging/                      # build-release.sh 与打包说明
+├── dist/                           # 本地生成的发布资产（.gitignore 忽略）
 ├── README.md
 ├── AGENTS.md
 └── LICENSE

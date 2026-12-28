@@ -149,7 +149,7 @@ test "文本与路径工具" {
 
 test "版本与帮助文本为中文并含样式差异" {
     let short_p = version_short(Lang.Zh, true)
-    assert short_p.contains("ymi 0.1.0") && short_p.contains("终端图片查看器")
+    assert short_p.contains("ymi 1.0.0") && short_p.contains("终端图片查看器")
     assert !short_p.contains("\u{1b}[")
     let short_c = version_short(Lang.Zh, false)
     assert short_c.contains("\u{1b}[1;38;2;") && short_c.contains("\u{1b}[0m")
