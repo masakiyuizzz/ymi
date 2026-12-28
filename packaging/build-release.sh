@@ -44,26 +44,32 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-OS=$(uname -s)
-ARCH=$(uname -m)
-if [ -z "$LABEL" ]; then
-    case "$TARGET" in
-        aarch64-apple-darwin|arm64-apple-darwin|arm64-apple-macosx*) LABEL=macos-arm64;;
-        x86_64-apple-darwin|x86_64-apple-macosx*) LABEL=macos-x64;;
-        x86_64-unknown-linux-gnu|x86_64-unknown-linux-musl) LABEL=linux-x64;;
-        aarch64-unknown-linux-gnu|aarch64-unknown-linux-musl) LABEL=linux-arm64;;
-        x86_64-pc-windows-msvc) LABEL=windows-x64;;
-    esac
+SOURCE_ONLY=0
+if [ "$SOURCE" -eq 1 ] && [ -z "$TARGET" ] && [ -z "$LABEL" ]; then
+    SOURCE_ONLY=1
 fi
-if [ -z "$LABEL" ]; then
-    case "$OS:$ARCH" in
-        Darwin:arm64) LABEL=macos-arm64;;
-        Darwin:x86_64) LABEL=macos-x64;;
-        Linux:x86_64) LABEL=linux-x64;;
-        Linux:aarch64|Linux:arm64) LABEL=linux-arm64;;
-        MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) LABEL=windows-x64;;
-        *) echo "无法识别主机平台 $OS/$ARCH，请用 --label 指定" >&2; exit 1;;
-    esac
+if [ "$SOURCE_ONLY" -eq 0 ]; then
+    OS=$(uname -s)
+    ARCH=$(uname -m)
+    if [ -z "$LABEL" ]; then
+        case "$TARGET" in
+            aarch64-apple-darwin|arm64-apple-darwin|arm64-apple-macosx*) LABEL=macos-arm64;;
+            x86_64-apple-darwin|x86_64-apple-macosx*) LABEL=macos-x64;;
+            x86_64-unknown-linux-gnu|x86_64-unknown-linux-musl) LABEL=linux-x64;;
+            aarch64-unknown-linux-gnu|aarch64-unknown-linux-musl) LABEL=linux-arm64;;
+            x86_64-pc-windows-msvc) LABEL=windows-x64;;
+        esac
+    fi
+    if [ -z "$LABEL" ]; then
+        case "$OS:$ARCH" in
+            Darwin:arm64) LABEL=macos-arm64;;
+            Darwin:x86_64) LABEL=macos-x64;;
+            Linux:x86_64) LABEL=linux-x64;;
+            Linux:aarch64|Linux:arm64) LABEL=linux-arm64;;
+            MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) LABEL=windows-x64;;
+            *) echo "无法识别主机平台 $OS/$ARCH，请用 --label 指定" >&2; exit 1;;
+        esac
+    fi
 fi
 
 DIST="$ROOT/dist/v$VERSION"
@@ -93,10 +99,6 @@ write_sums() {
     rm -f "$tmp"
 }
 
-SOURCE_ONLY=0
-if [ "$SOURCE" -eq 1 ] && [ -z "$TARGET" ] && [ -z "$LABEL" ]; then
-    SOURCE_ONLY=1
-fi
 if [ "$SOURCE_ONLY" -eq 0 ]; then
     if ! command -v blood >/dev/null 2>&1; then
         echo "未在 PATH 中找到 blood（可用 ~/.blood/bin/blood）" >&2
