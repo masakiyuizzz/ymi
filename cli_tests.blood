@@ -1,0 +1,226 @@
+/// 命令行、文本工具、流式输出与纯逻辑的单元测试。
+namespace ymi_blood
+
+priv fn err_kind(args: Vec<str>) -> u8 {
+    try {
+        let _ = parse_cli(args)?
+        0u8
+    } catch {
+        CliError.UnknownOption { opt: _ } => 1u8,
+        CliError.MissingValue { opt: _ } => 2u8,
+        CliError.BadProtocol { value: _ } => 3u8,
+        CliError.BadSize { value: _ } => 4u8,
+        CliError.ExtraArg { arg: _ } => 5u8,
+    }
+}
+
+test "尺寸解析" {
+    assert parse_size("60x24") == .Some((60u32, 24u32))
+    assert parse_size(" 60X24 ") == .Some((60u32, 24u32))
+    assert parse_size("80") == .Some((80u32, 0u32))
+    assert parse_size("x30") == .Some((0u32, 30u32))
+    assert parse_size("0x10").is_none()
+    assert parse_size("10x").is_none()
+    assert parse_size("abc").is_none()
+    assert parse_size("2000x10").is_none()
+    assert parse_size("").is_none()
+}
+
+test "命令行参数解析" {
+    let aa: Vec<str> = ["view", "photo.jpg", "--protocol", "kitty", "-s", "80x24", "--left"]
+    let a = parse_cli(aa)?
+    assert a.command == "view" && a.path == "photo.jpg"
+    assert a.protocol == .Some(Protocol.Kitty)
+    assert a.max_cols == 80u32 && a.max_rows == 24u32
+    assert a.align_left && !a.plain && !a.force_tui
+    let ba: Vec<str> = ["-i", "--plain", "--size=40", "pic.png"]
+    let b = parse_cli(ba)?
+    assert b.force_tui && b.plain && b.max_cols == 40u32 && b.max_rows == 0u32
+    assert b.command == "" && b.path == "pic.png"
+    let ca: Vec<str> = ["-v"]
+    let c = parse_cli(ca)?
+    assert c.show_version_short && !c.show_version_long
+    let da: Vec<str> = ["--version"]
+    let d = parse_cli(da)?
+    assert d.show_version_long && !d.show_version_short
+    let ea: Vec<str> = ["info", "a.png", "--protocol=auto"]
+    let e = parse_cli(ea)?
+    assert e.command == "info" && e.path == "a.png" && e.protocol.is_none() && e.protocol_set
+    let fa: Vec<str> = ["--", "-strange.png"]
+    let f = parse_cli(fa)?
+    assert f.path == "-strange.png"
+    let ga: Vec<str> = ["help"]
+    let g = parse_cli(ga)?
+    assert g.show_help
+}
+
+test "命令行错误分类" {
+    let e1: Vec<str> = ["--bogus"]
+    assert err_kind(e1) == 1u8
+    let e2: Vec<str> = ["-p"]
+    assert err_kind(e2) == 2u8
+    let e3: Vec<str> = ["-p", "weird"]
+    assert err_kind(e3) == 3u8
+    let e4: Vec<str> = ["-s", "12x"]
+    assert err_kind(e4) == 4u8
+    let e5: Vec<str> = ["a.png", "b.png"]
+    assert err_kind(e5) == 5u8
+    let e6: Vec<str> = ["view", "--size=0x5"]
+    assert err_kind(e6) == 4u8
+}
+
+test "文本与路径工具" {
+    assert base_name("/a/b/photo.jpg") == "photo.jpg"
+    assert base_name("/a/b/") == "b"
+    assert parent_dir("/a/b/photo.jpg") == "/a/b"
+    assert parent_dir("/a") == "/"
+    assert parent_dir("/") == ""
+    assert join_path("/", "x.png") == "/x.png"
+    assert join_path("/a", "x.png") == "/a/x.png"
+    assert join_path("", "x.png") == "x.png"
+    assert extension_of("a.b.PNG") == "png"
+    assert extension_of("noext") == ""
+    assert is_image_name("x.jpeg") && is_image_name("y.WEBP") && !is_image_name("z.txt")
+    assert format_badge("jpeg") == "JPG" && format_badge("webp") == "WEBP" && format_badge("") == "FILE"
+    assert ascii_lower("AbC 中文") == "abc 中文"
+    assert contains_fold("Sunset.PNG", "sun") && !contains_fold("abc", "z")
+    assert contains_fold("anything", "")
+    assert human_size(512u64) == "512 B"
+    assert human_size(1536u64) == "1.5 KB"
+    assert human_size(2u64 * 1024u64 * 1024u64) == "2.0 MB"
+    assert drop_last_char("abc") == "ab"
+    assert drop_last_char("图片") == "图"
+    assert drop_last_char("") == ""
+    assert zoom_text(1.0) == "100%" && zoom_text(1.25) == "125%"
+    assert home_short("/Users/me/Pic/a.png", "/Users/me") == "~/Pic/a.png"
+    assert home_short("/Users/mex/a.png", "/Users/me") == "/Users/mex/a.png"
+}
+
+test "版本与帮助文本为中文并含样式差异" {
+    let short_p = version_short(true)
+    assert short_p.contains("ymi 0.1.0") && short_p.contains("终端图片查看器")
+    assert !short_p.contains("\u{1b}[")
+    let short_c = version_short(false)
+    assert short_c.contains("\u{1b}[1;38;2;") && short_c.contains("\u{1b}[0m")
+    let long_p = version_long(true)
+    assert long_p.contains("██╗") && long_p.contains("显示协议") && long_p.contains("Blood 0.0.25")
+    assert long_p.contains("Kitty") && long_p.contains("Sixel")
+    let long_c = version_long(false)
+    assert long_c.contains("\u{1b}[1;38;2;")
+    let help_p = help_text(true)
+    assert help_p.contains("用法") && help_p.contains("--protocol") && help_p.contains("TUI 按键")
+    assert !help_p.contains("\u{1b}[")
+    let help_c = help_text(false)
+    assert help_c.contains("\u{1b}[1;38;2;92;200;255m")
+    assert help_text(true).len() > version_short(true).len() * 8u64
+}
+
+priv fn bytes_to_text(b: std.bytes.Bytes) -> str {
+    std.text.from_utf8_slice(b.view_of()) ?? ""
+}
+
+priv fn tiny_loaded() -> LoadedImage {
+    LoadedImage {
+        img: image.Image { w: 2u32, h: 1u32, pixels: [255u8, 255, 255, 255, 0, 0, 0, 255] },
+        fmt: "PNG".clone(),
+        file_size: 8u64,
+        channels: 4u8,
+        has_alpha: false,
+    }
+}
+
+priv fn tiny_metrics() -> TermMetrics {
+    TermMetrics { cols: 20u32, rows: 10u32, cell_w: 10u32, cell_h: 20u32, tty_out: false, tty_in: false }
+}
+
+priv fn stream_bytes_or_empty(p: Protocol, img: LoadedImage, m: TermMetrics, o: StreamOptions) -> Vec<u8> {
+    try {
+        build_stream_bytes(p, img, m, o)?
+    } catch {
+        image.Error.Malformed => [],
+        image.Error.Unsupported => [],
+        image.Error.PixelLimit { w: _, h: _ } => [],
+    }
+}
+
+test "流式输出各协议结构" {
+    let img = tiny_loaded()
+    let m = tiny_metrics()
+    let base = StreamOptions {}
+    let hb = stream_bytes_or_empty(Protocol.Half, img, m, base)
+    let s = std.text.from_utf8_slice(hb) ?? ""
+    assert s.contains("\u{2580}") && s.contains("38;2;") && s.contains("48;2;")
+    let c256 = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.C256, img, m, base)) ?? ""
+    assert c256.contains("38;5;") && c256.contains("48;5;")
+    let c16 = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.C16, img, m, base)) ?? ""
+    assert c16.contains("\u{1b}[") && c16.contains("\u{2580}") && !c16.contains("38;")
+    let asc = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.Ascii, img, m, base)) ?? ""
+    assert asc.contains("@") && !asc.contains("\u{1b}[")
+    let kt = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.Kitty, img, m, base)) ?? ""
+    assert kt.contains("a=T,f=32,t=d,s=") && kt.contains("i=42002") && kt.ends_with("\u{1b}[0m")
+    let sx = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.Sixel, img, m, base)) ?? ""
+    assert sx.contains("\u{1b}Pq\"1;1;") && sx.ends_with("\u{1b}[0m")
+    let it = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.Iterm, img, m, base)) ?? ""
+    assert it.contains("\u{1b}]1337;File=inline=1;")
+    // 验证 iTerm2 负载是合法 PNG。
+    let colon = it.find("preserveAspectRatio=1:") ?? 0u64
+    let start = colon + 22u64
+    let bel = it.find_from("\u{7}", start) ?? 0u64
+    let payload = it[start..bel]
+    let png = std.enc.base64_decode_vec(std.bytes.of_str(payload), std.enc.Base64.Standard) ?? []
+    assert png.len() > 8u64 && png[0] == 137u8 && png[1] == 80u8 && png[2] == 78u8 && png[3] == 71u8
+}
+
+test "流式尺寸适配" {
+    let (c1, r1) = fit_cells(960, 600, 40, 20, 10, 20)
+    assert c1 == 40u32 && r1 == 13u32
+    let (c2, r2) = fit_cells(100, 1000, 40, 20, 10, 20)
+    assert c2 == 4u32 && r2 == 20u32
+    let (c3, r3) = fit_cells(10, 10, 0, 0, 10, 20)
+    assert c3 == 1u32 && r3 == 1u32
+}
+
+test "筛选视图与滚动窗口" {
+    let p = picker_new()
+    p.all.push(DirItem { name: "night".clone(), path: "/tmp/night".clone(), is_dir: true, ext: "".clone(), is_parent: false })
+    p.all.push(DirItem { name: "alpha.png".clone(), path: "/tmp/alpha.png".clone(), is_dir: false, ext: "png".clone(), is_parent: false })
+    p.all.push(DirItem { name: "beta.jpg".clone(), path: "/tmp/beta.jpg".clone(), is_dir: false, ext: "jpg".clone(), is_parent: false })
+    p.filter = "a".clone()
+    picker_build_view(mut p)
+    assert p.view.len() == 2u64 && p.view[0] == 1u64 && p.view[1] == 2u64
+    p.filter = "ta".clone()
+    picker_build_view(mut p)
+    assert p.view.len() == 1u64 && p.view[0] == 2u64
+    p.filter = "zzz".clone()
+    picker_build_view(mut p)
+    assert p.view.is_empty() && p.selected == 0u64
+    // 滚动窗口测试
+    let q = picker_new()
+    let i = 0u64
+    while i < 30u64 { q.view.push(i); i += 1u64 }
+    q.selected = 20u64
+    picker_clamp_scroll(mut q, 10u64)
+    assert q.scroll == 11u64
+    q.selected = 3u64
+    picker_clamp_scroll(mut q, 10u64)
+    assert q.scroll == 3u64
+    q.selected = 29u64
+    picker_clamp_scroll(mut q, 10u64)
+    assert q.scroll == 20u64
+    q.selected = 0u64
+    picker_clamp_scroll(mut q, 10u64)
+    assert q.scroll == 0u64
+}
+
+test "目录条目排序比较" {
+    let d1 = DirItem { name: "beta".clone(), path: "".clone(), is_dir: true, ext: "".clone(), is_parent: false }
+    let d2 = DirItem { name: "Alpha".clone(), path: "".clone(), is_dir: true, ext: "".clone(), is_parent: false }
+    let f1 = DirItem { name: "aaa.png".clone(), path: "".clone(), is_dir: false, ext: "png".clone(), is_parent: false }
+    let up = DirItem { name: "..".clone(), path: "".clone(), is_dir: true, ext: "".clone(), is_parent: true }
+    assert cmp_dir_items(up, d1) is .Less
+    assert cmp_dir_items(d1, d2) is .Greater
+    assert cmp_dir_items(d1, f1) is .Less
+    assert cmp_dir_items(f1, d1) is .Greater
+    assert cmp_names("abc", "ABC") is .Greater
+    assert cmp_names("same", "same") is .Equal
+}

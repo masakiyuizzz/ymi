@@ -64,6 +64,7 @@ pub fn version_short(plain: bool) -> str {
     out.push(cli_paint(plain, c.text, false, false, "终端图片查看器"))
     out.push("\n  ")
     out.push(cli_paint(plain, c.muted, false, true, "Kitty 图形协议 · 智能回退 · 流式输出与交互式 TUI"))
+    out.push("\n")
     out
 }
 

@@ -1,0 +1,307 @@
+/// yazi 风格三栏选图弹窗的状态、目录枚举、筛选与缩略图数据。
+namespace ymi_blood
+
+/// 目录条目（文件夹或内置解码器支持的图片）。
+pub struct DirItem {
+    name: str,
+    path: str,
+    is_dir: bool,
+    ext: str,
+    is_parent: bool,
+}
+
+/// 选图弹窗状态。
+pub struct PickerState {
+    cwd: str,
+    filter: str,
+    all: Vec<DirItem>,
+    view: Vec<u64>,
+    selected: u64,
+    scroll: u64,
+    parent_items: Vec<DirItem>,
+    parent_hover: i64,
+    last_click_row: i64,
+    last_click_ns: u64,
+    message: str,
+    preview_is_dir: bool,
+    preview_path: str,
+    preview_loaded: bool,
+    preview_failed: bool,
+    preview_reason: str,
+    preview_fmt: str,
+    preview_dims: str,
+    preview_size: u64,
+    preview_modified: str,
+    preview_has_alpha: bool,
+    preview_image: image.Image,
+}
+
+/// 新建空弹窗状态。
+pub fn picker_new() -> PickerState {
+    PickerState {
+        cwd: "",
+        filter: "",
+        all: Vec.with_capacity<DirItem>(64u64),
+        view: Vec.with_capacity<u64>(64u64),
+        selected: 0u64,
+        scroll: 0u64,
+        parent_items: Vec.with_capacity<DirItem>(16u64),
+        parent_hover: -1i64,
+        last_click_row: -1i64,
+        last_click_ns: 0u64,
+        message: "",
+        preview_is_dir: false,
+        preview_path: "",
+        preview_loaded: false,
+        preview_failed: false,
+        preview_reason: "",
+        preview_fmt: "",
+        preview_dims: "",
+        preview_size: 0u64,
+        preview_modified: "",
+        preview_has_alpha: false,
+        preview_image: image.Image { w: 1u32, h: 1u32, pixels: [0u8, 0, 0, 0] },
+    }
+}
+
+fn cmp_names(a: str, b: str) -> Ordering {
+    let al = ascii_lower(a)
+    let bl = ascii_lower(b)
+    if al < bl { return .Less }
+    if al > bl { return .Greater }
+    if a < b { return .Less }
+    if a > b { return .Greater }
+    .Equal
+}
+
+fn cmp_dir_items(a: DirItem, b: DirItem) -> Ordering {
+    if a.is_parent != b.is_parent {
+        if a.is_parent { return .Less }
+        return .Greater
+    }
+    if a.is_dir != b.is_dir {
+        if a.is_dir { return .Less }
+        return .Greater
+    }
+    cmp_names(a.name, b.name)
+}
+
+fn path_kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => Option.None }
+    if st is .Some(v) { return .Some(v.kind) }
+    .None
+}
+
+/// 枚举目录中的文件夹与图片（忽略隐藏条目与其他文件），返回按名称排序的列表。
+pub fn list_dir_items(dir: str) -> Vec<DirItem> needs { std.sys.Fs } {
+    let items = Vec.with_capacity<DirItem>(32u64)
+    let listed = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return items }
+    let i = 0u64
+    while i < listed.len() {
+        let name = listed[i].name.clone()
+        let kind = listed[i].kind
+        let hidden = listed[i].hidden
+        i += 1u64
+        if hidden || name.starts_with(".") { continue }
+        let full = join_path(dir, name)
+        let mut_is_dir = kind is .Dir
+        if !(kind is .Dir) && !(kind is .File) {
+            let pk = path_kind(full)
+            if pk is .Some(k) { mut_is_dir = k is .Dir; if !mut_is_dir && !(k is .File) { continue } }
+        }
+        if mut_is_dir {
+            items.push(DirItem { name: name.clone(), path: full, is_dir: true, ext: "", is_parent: false })
+        } else if is_image_name(name) {
+            let ext = extension_of(name)
+            items.push(DirItem { name, path: full, is_dir: false, ext, is_parent: false })
+        }
+    }
+    items.sort_by { a, b => cmp_dir_items(a, b) }
+    items
+}
+
+/// 枚举某目录中的图片（用于查看器内的上一张/下一张）。
+pub fn list_images(dir: str) -> Vec<DirItem> needs { std.sys.Fs } {
+    let all = list_dir_items(dir)
+    let out = Vec.with_capacity<DirItem>(all.len())
+    let i = 0u64
+    while i < all.len() {
+        if !all[i].is_dir {
+            out.push(DirItem { name: all[i].name.clone(), path: all[i].path.clone(), is_dir: false, ext: all[i].ext.clone(), is_parent: false })
+        }
+        i += 1u64
+    }
+    out
+}
+
+pub fn picker_clear_preview(mut p: PickerState) {
+    p.preview_is_dir = false
+    p.preview_path = ""
+    p.preview_loaded = false
+    p.preview_failed = false
+    p.preview_reason = ""
+    p.preview_fmt = ""
+    p.preview_dims = ""
+    p.preview_size = 0u64
+    p.preview_modified = ""
+    p.preview_has_alpha = false
+}
+
+/// 当前选中条目在 `all` 中的下标；无条目时返回 None。
+pub fn picker_current_index(p: PickerState) -> Option<u64> {
+    if p.view.is_empty() { return .None }
+    let sel = std.num.min<u64>(p.selected, p.view.len() - 1u64)
+    .Some(p.view[sel])
+}
+
+/// 为当前选中条目加载预览缩略图与元数据。
+pub fn picker_load_preview(mut p: PickerState) needs { std.sys.Fs, std.sys.Clock } {
+    picker_clear_preview(mut p)
+    let cur = picker_current_index(p)
+    if cur is .None { return }
+    let idx = cur ?? 0u64
+    let is_dir = p.all[idx].is_dir
+    let path = p.all[idx].path.clone()
+    if is_dir {
+        p.preview_is_dir = true
+        p.preview_path = path
+        return
+    }
+    p.preview_path = path.clone()
+    let st_opt: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => Option.None }
+    if st_opt is .Some(st) {
+        p.preview_size = st.len
+        p.preview_modified = modified_text(st.modified)
+    }
+    let loaded = try { load_image_file(path)? } catch {
+        LoadError.Io { path: _ } => { p.preview_failed = true; p.preview_reason = "无法读取文件".clone(); return },
+        LoadError.Decode { path: _, reason } => { p.preview_failed = true; p.preview_reason = reason.clone(); return },
+    }
+    p.preview_loaded = true
+    p.preview_fmt = loaded.fmt.clone()
+    p.preview_size = loaded.file_size
+    p.preview_has_alpha = loaded.has_alpha
+    p.preview_dims = "${loaded.img.w} × ${loaded.img.h}"
+    p.preview_image = loaded.img
+}
+
+fn picker_build_view(mut p: PickerState) {
+    p.view.clear()
+    let i = 0u64
+    while i < p.all.len() {
+        if p.filter.is_empty() || contains_fold(p.all[i].name, p.filter) { p.view.push(i) }
+        i += 1u64
+    }
+    if p.view.is_empty() {
+        p.selected = 0u64
+    } else if p.selected >= p.view.len() {
+        p.selected = p.view.len() - 1u64
+    }
+    p.scroll = 0u64
+}
+
+/// 进入目录并重建列表、筛选与预览。
+pub fn picker_load_dir(mut p: PickerState, dir: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let exists = path_kind(dir)
+    if exists is .None {
+        p.message = "无法打开该目录"
+        return false
+    }
+    let kind = exists ?? std.sys.FileKind.Other
+    if !(kind is .Dir) {
+        p.message = "无法打开该目录"
+        return false
+    }
+    p.message = ""
+    p.cwd = dir.clone()
+    p.filter = ""
+    p.all = list_dir_items(dir)
+    p.parent_items.clear()
+    let parent = parent_dir(dir)
+    if !parent.is_empty() && parent != dir {
+        p.parent_items.push(DirItem { name: "..".clone(), path: parent.clone(), is_dir: true, ext: "".clone(), is_parent: true })
+        let siblings = list_dir_items(parent)
+        let i = 0u64
+        while i < siblings.len() {
+            if siblings[i].is_dir {
+                p.parent_items.push(DirItem { name: siblings[i].name.clone(), path: siblings[i].path.clone(), is_dir: true, ext: "".clone(), is_parent: false })
+            }
+            i += 1u64
+        }
+    }
+    p.selected = 0u64
+    p.filter = ""
+    picker_build_view(mut p)
+    picker_load_preview(mut p)
+    true
+}
+
+/// 从主查看器打开弹窗：进入指定目录，优先定位到当前图片。
+pub fn picker_open_at(mut p: PickerState, dir: str, select_path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let ok = picker_load_dir(mut p, dir)
+    if !ok { return false }
+    if !select_path.is_empty() {
+        let i = 0u64
+        while i < p.view.len() {
+            let idx = p.view[i]
+            if p.all[idx].path == select_path {
+                p.selected = i
+                picker_load_preview(mut p)
+                break
+            }
+            i += 1u64
+        }
+    }
+    true
+}
+
+/// 修改筛选文本并刷新列表与预览。
+pub fn picker_set_filter(mut p: PickerState, filter: str) needs { std.sys.Fs, std.sys.Clock } {
+    p.filter = filter.clone()
+    picker_build_view(mut p)
+    picker_load_preview(mut p)
+}
+
+/// 移动选中项（可环绕）。
+pub fn picker_step(mut p: PickerState, delta: i64) needs { std.sys.Fs, std.sys.Clock } {
+    let n = p.view.len()
+    if n == 0u64 { return }
+    let ni = (p.selected.to_i64() + delta) % n.to_i64()
+    let bounded = if ni < 0i64 { ni + n.to_i64() } else { ni }
+    p.selected = bounded.to_u64()
+    p.scroll = 0u64
+    picker_load_preview(mut p)
+}
+
+/// 直接选中筛选结果中的第 `idx` 项。
+pub fn picker_choose(mut p: PickerState, idx: u64) needs { std.sys.Fs, std.sys.Clock } {
+    if idx < p.view.len() && idx != p.selected {
+        p.selected = idx
+        picker_load_preview(mut p)
+    }
+}
+
+/// 在筛选结果中查找某个路径所在位置（用于点击后打开）。
+pub fn picker_selected_is_dir(p: PickerState) -> bool {
+    let cur = picker_current_index(p)
+    if cur is .None { return false }
+    p.all[cur ?? 0u64].is_dir
+}
+
+/// 删除筛选文本最后一个字符。
+pub fn drop_last_char(s: str) -> str {
+    if s.is_empty() { return "" }
+    let cut = s.floor_char_boundary(s.len() - 1u64)
+    s[0..cut].clone()
+}
+
+/// 保持选中项在可见窗口内。
+pub fn picker_clamp_scroll(mut p: PickerState, visible: u64) {
+    if visible == 0u64 { p.scroll = 0u64; return }
+    let n = p.view.len()
+    if n <= visible { p.scroll = 0u64; return }
+    if p.scroll > n - visible { p.scroll = n - visible }
+    if p.selected < p.scroll { p.scroll = p.selected }
+    else if p.selected >= p.scroll + visible { p.scroll = p.selected - visible + 1u64 }
+    if p.scroll > n - visible { p.scroll = n - visible }
+}

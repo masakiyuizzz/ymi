@@ -1,0 +1,192 @@
+/// TUI 内存帧测试：不依赖终端，直接绘制到 terminal.Screen 网格并检查文本布局。
+namespace ymi_blood
+
+priv fn test_screen(cols: u16, rows: u16) -> terminal.Screen {
+    let g: Option<str> = .None
+    terminal.Screen.from_caps(terminal.caps_for("xterm-256color", "truecolor", g, g), ui.tokens.Theme.Dark, cols, rows)
+}
+
+priv fn screen_row(u: terminal.Screen, row: u64) -> str {
+    let out = ""
+    let c = 0u64
+    while c < u.cols.to_u64() {
+        let ch = terminal.cell_text(u.grid, c, row)
+        let w = text_cols(ch)
+        out.push(ch)
+        c += if w == 0u64 { 1u64 } else { w }
+    }
+    out
+}
+
+priv fn screen_all(u: terminal.Screen) -> str {
+    let out = ""
+    let r = 0u64
+    while r < u.rows.to_u64() {
+        out.push(screen_row(u, r))
+        out.push("\n")
+        r += 1u64
+    }
+    out
+}
+
+priv fn test_app_loaded(cols: u16, rows: u16) -> App {
+    let app = app_new(cols, rows, .None, "/home/tester".clone())
+    app.has_img = true
+    app.img_w = 2u32
+    app.img_h = 1u32
+    app.pixels = [255u8, 255, 255, 255, 0, 0, 0, 255]
+    app.fmt = "PNG".clone()
+    app.file_size = 2048u64
+    app.channels = 4u8
+    app.has_alpha = false
+    app.path = "/home/tester/pics/sunrise.png".clone()
+    app.dir = "/home/tester/pics".clone()
+    app.siblings.push(DirItem { name: "sunrise.png".clone(), path: app.path.clone(), is_dir: false, ext: "png".clone(), is_parent: false })
+    app.siblings.push(DirItem { name: "sunset.jpg".clone(), path: "/home/tester/pics/sunset.jpg".clone(), is_dir: false, ext: "jpg".clone(), is_parent: false })
+    app.sibling_idx = 0i64
+    app
+}
+
+test "空状态查看器布局" {
+    let app = app_new(100u16, 30u16, .None, "/home/tester".clone())
+    app.protocol = Protocol.Half
+    app.dir = "/home/tester/pics".clone()
+    let u = test_screen(100u16, 30u16)
+    draw_frame(mut app, mut u)
+    let row0 = screen_row(u, 0u64)
+    assert row0.contains("ymi") && row0.contains("终端图片查看器") && row0.contains("半块")
+    let all = screen_all(u)
+    assert all.contains("还没有选择图片") && all.contains("按 o 打开选图弹窗")
+    assert all.contains("~/pics")
+    let status = screen_row(u, 28u64)
+    assert status.contains("未选择图片") && status.contains("按 o 选图")
+    let hints = screen_row(u, 29u64)
+    assert hints.contains("选图") && hints.contains("帮助") && hints.contains("退出")
+    // 预览面板边框存在
+    assert screen_row(u, 1u64).contains("预览")
+    assert terminal.cell_text(u.grid, 0u64, 1u64) == "╭"
+}
+
+test "半块回退绘制图像单元格" {
+    let app = test_app_loaded(100u16, 30u16)
+    app.protocol = Protocol.Half
+    let u = test_screen(100u16, 30u16)
+    draw_frame(mut app, mut u)
+    let all = screen_all(u)
+    assert all.contains("预览 · sunrise.png")
+    assert all.contains("缩放") && all.contains("适应") && all.contains("旋转") && all.contains("镜像")
+    assert all.contains("PNG") && all.contains("1 / 2")
+    // 可用区域首格应为半块字符，且背景/前景不同。
+    assert terminal.cell_text(u.grid, 2u64, 3u64) == "▀"
+    let avail = viewer_avail(100u16, 30u16)
+    assert avail.w == 96u16 && avail.h == 22u16 && avail.x == 2u16 && avail.y == 3u16
+    assert terminal.cell_text(u.grid, 97u64, 24u64) == "▀"
+}
+
+test "图形覆盖协议不绘制半块回退" {
+    let app = test_app_loaded(100u16, 30u16)
+    app.protocol = Protocol.Kitty
+    let u = test_screen(100u16, 30u16)
+    draw_frame(mut app, mut u)
+    assert screen_row(u, 0u64).contains("Kitty")
+    assert terminal.cell_text(u.grid, 2u64, 3u64) == " "
+    // 打开弹窗后覆盖层让位，底层恢复半块压暗预览。
+    app.modal = ModalKind.Help
+    draw_frame(mut app, mut u)
+    assert terminal.cell_text(u.grid, 2u64, 3u64) == "▀"
+}
+
+test "错误状态显示原因与路径" {
+    let app = test_app_loaded(100u16, 30u16)
+    app.has_img = false
+    app.load_error = "暂不支持该图片格式".clone()
+    app.path = "/home/tester/pics/broken.png".clone()
+    app.protocol = Protocol.Half
+    let u = test_screen(100u16, 30u16)
+    draw_frame(mut app, mut u)
+    let all = screen_all(u)
+    assert all.contains("无法显示图片") && all.contains("暂不支持该图片格式")
+    assert all.contains("按 o 选择其他图片")
+    assert screen_row(u, 28u64).contains("图片未载入")
+    assert !all.contains("还没有选择图片")
+}
+
+test "选图弹窗三栏与筛选摘要" {
+    let app = app_new(100u16, 30u16, .None, "/home/tester".clone())
+    app.protocol = Protocol.Half
+    app.modal = ModalKind.Picker
+    app.picker.cwd = "/home/tester/pics".clone()
+    app.picker.all.push(DirItem { name: "night".clone(), path: "/home/tester/pics/night".clone(), is_dir: true, ext: "".clone(), is_parent: false })
+    app.picker.all.push(DirItem { name: "alpha.png".clone(), path: "/home/tester/pics/alpha.png".clone(), is_dir: false, ext: "png".clone(), is_parent: false })
+    app.picker.all.push(DirItem { name: "beta.jpg".clone(), path: "/home/tester/pics/beta.jpg".clone(), is_dir: false, ext: "jpg".clone(), is_parent: false })
+    app.picker.parent_items.push(DirItem { name: "..".clone(), path: "/home/tester".clone(), is_dir: true, ext: "".clone(), is_parent: true })
+    app.picker.parent_items.push(DirItem { name: "pics".clone(), path: "/home/tester/pics".clone(), is_dir: true, ext: "".clone(), is_parent: false })
+    app.picker.view.push(0u64)
+    app.picker.view.push(1u64)
+    app.picker.view.push(2u64)
+    app.picker.selected = 1u64
+    app.picker.filter = "a".clone()
+    app.picker.preview_is_dir = true
+    let u = test_screen(100u16, 30u16)
+    draw_frame(mut app, mut u)
+    let all = screen_all(u)
+    assert all.contains("选择图片") && all.contains("筛选: a")
+    assert all.contains("上级") && all.contains("当前目录") && all.contains("预览")
+    assert all.contains("night") && all.contains("alpha.png") && all.contains("beta.jpg")
+    assert all.contains("3 项") && all.contains("上级目录")
+    assert all.contains("按 Enter 进入目录")
+    let hints = screen_row(u, 29u64)
+    assert hints.contains("选择") && hints.contains("打开") && hints.contains("筛选") && hints.contains("关闭")
+    // 三栏分隔线位于预期列。
+    let L = modal_layout(100u16, 30u16)
+    assert L.show_parent && L.show_prev && L.parent.w == 18u16
+    assert terminal.cell_text(u.grid, L.parent.x.to_u64() + L.parent.w.to_u64(), L.content.y.to_u64()) == "│"
+}
+
+test "选图弹窗窄屏自适应" {
+    assert modal_layout(100u16, 30u16).show_parent && modal_layout(100u16, 30u16).show_prev
+    let m80 = modal_layout(80u16, 24u16)
+    assert !m80.show_parent && m80.show_prev && m80.mid.w > 0u16 && m80.prev.w > 0u16
+    let m60 = modal_layout(60u16, 18u16)
+    assert !m60.show_parent && m60.show_prev
+    let m40 = modal_layout(40u16, 12u16)
+    assert !m40.show_parent && !m40.show_prev && m40.mid.w == m40.content.w
+    let m = modal_layout(100u16, 30u16)
+    assert m.modal.x + m.modal.w <= 100u16 && m.modal.y + m.modal.h <= 30u16
+    assert m.content.x >= m.modal.x && m.mid.x + m.mid.w < m.prev.x
+}
+
+test "按键说明弹窗内容与关闭后恢复" {
+    let app = test_app_loaded(100u16, 30u16)
+    app.protocol = Protocol.Kitty
+    app.modal = ModalKind.Help
+    let u = test_screen(100u16, 30u16)
+    draw_frame(mut app, mut u)
+    let all = screen_all(u)
+    assert all.contains("按键说明") && all.contains("查看图片") && all.contains("直接输入")
+    assert all.contains("旋转 90°") && all.contains("水平镜像") && all.contains("小提示")
+    help_key(mut app, terminal.KEY_ESCAPE)
+    assert app.modal is ModalKind.None
+    draw_frame(mut app, mut u)
+    assert !screen_all(u).contains("按键说明")
+    assert screen_row(u, 0u64).contains("Kitty")
+}
+
+test "极小终端提示" {
+    let app = app_new(24u16, 6u16, .None, "/home/tester".clone())
+    let u = test_screen(24u16, 6u16)
+    draw_frame(mut app, mut u)
+    let all = screen_all(u)
+    assert all.contains("终端窗口过小") && all.contains("36 × 10")
+    assert small_screen(24u16, 6u16) && !small_screen(36u16, 10u16) && small_screen(35u16, 20u16)
+}
+
+test "属性合并与调色板压暗" {
+    let c = palette_main()
+    let d = palette_dim(c)
+    assert d.base < c.base && d.text < c.text && d.shadow == c.shadow
+    let a = attr_plus(terminal.ATTR_BOLD, terminal.ATTR_DIM)
+    assert terminal.attr_has(a, terminal.ATTR_BOLD) && terminal.attr_has(a, terminal.ATTR_DIM)
+    assert !terminal.attr_has(a, terminal.ATTR_UNDERLINE)
+    assert darken_hex(0xffffff, 0.5) == 0x808080u32
+}

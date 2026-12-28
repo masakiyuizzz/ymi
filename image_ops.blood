@@ -194,9 +194,9 @@ pub fn render_pixels(
             let bgc = if use_b { bg_b_g } else { bg_a_g }
             let bb = if use_b { bg_b_b } else { bg_a_b }
             let keep = 1.0 - aa
-            let rr = (br * keep + ar) * dimv
-            let gg = (bgc * keep + ag) * dimv
-            let bl = (bb * keep + ab) * dimv
+            let rr = br * keep + ar * dimv
+            let gg = bgc * keep + ag * dimv
+            let bl = bb * keep + ab * dimv
             let idx = (y.to_u64() * out_w.to_u64() + x.to_u64()) * 4u64
             buf[idx] = clamp_u8(rr)
             buf[idx + 1u64] = clamp_u8(gg)

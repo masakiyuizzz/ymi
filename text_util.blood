@@ -41,12 +41,13 @@ pub fn base_name(path: str) -> str {
     while end > 1u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }
     let start = end
     while start > 0u64 && path.byte(start - 1u64) != '/' { start -= 1u64 }
-    path[start..end]
+    path[start..end].clone()
 }
 
 /// 父目录；已是根目录时返回空串。
 pub fn parent_dir(path: str) -> str {
     let end = path.len()
+    if end <= 1u64 { return "" }
     while end > 1u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }
     let start = end
     while start > 0u64 && path.byte(start - 1u64) != '/' { start -= 1u64 }
@@ -54,7 +55,7 @@ pub fn parent_dir(path: str) -> str {
     let cut = start - 1u64
     while cut > 0u64 && path.byte(cut - 1u64) == '/' { cut -= 1u64 }
     if cut == 0u64 { return "/" }
-    path[0..cut]
+    path[0..cut].clone()
 }
 
 /// 拼接目录与条目名。

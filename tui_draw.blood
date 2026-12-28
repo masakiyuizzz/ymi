@@ -1,0 +1,744 @@
+/// TUI 绘制：查看器主页面、三栏选图弹窗、按键说明与页脚提示。
+namespace ymi_blood
+
+/// 弹窗布局（绘制与鼠标命中共用）。
+@derive(Copy)
+pub struct ModalLayout {
+    modal: ui.tokens.Area,
+    header_y: u16,
+    pane_header_y: u16,
+    content: ui.tokens.Area,
+    parent: ui.tokens.Area,
+    mid: ui.tokens.Area,
+    prev: ui.tokens.Area,
+    show_parent: bool,
+    show_prev: bool,
+}
+
+/// 是否使用极小终端提示界面。
+pub fn small_screen(cols: u16, rows: u16) -> bool { cols < 36u16 || rows < 10u16 }
+
+/// 预览面板外框。
+pub fn panel_rect(cols: u16, rows: u16) -> ui.tokens.Area {
+    let h = if rows > 4u16 { rows - 4u16 } else { 1u16 }
+    ui.tokens.Area { x: 0u16, y: 1u16, w: cols, h }
+}
+
+/// 预览图像可用区域（面板内缩一圈）。
+pub fn viewer_avail(cols: u16, rows: u16) -> ui.tokens.Area {
+    let w = if cols > 4u16 { cols - 4u16 } else { 1u16 }
+    let h = if rows > 8u16 { rows - 8u16 } else { 1u16 }
+    ui.tokens.Area { x: 2u16, y: 3u16, w, h }
+}
+
+/// 计算选图弹窗各窗格位置。
+pub fn modal_layout(cols: u16, rows: u16) -> ModalLayout {
+    let aw = if cols > 4u16 { cols - 4u16 } else { cols }
+    let mw0 = std.num.min<u16>(aw, 96u16)
+    let mw = if mw0 < 20u16 && cols > 2u16 { cols - 2u16 } else { mw0 }
+    let ah = if rows > 4u16 { rows - 4u16 } else { rows }
+    let mh0 = std.num.min<u16>(ah, 28u16)
+    let mh = if mh0 < 8u16 && rows > 2u16 { rows - 2u16 } else { mh0 }
+    let mx = (cols - mw) / 2u16
+    let my = (rows - mh) / 2u16
+    let inner_x = mx + 1u16
+    let inner_y = my + 1u16
+    let inner_w = if mw > 2u16 { mw - 2u16 } else { 1u16 }
+    let inner_h = if mh > 2u16 { mh - 2u16 } else { 1u16 }
+    let content_y = inner_y + 2u16
+    let content_h = if inner_h > 2u16 { inner_h - 2u16 } else { 1u16 }
+    let show_parent = inner_w >= 82u16
+    let show_prev = inner_w >= 48u16
+    let parent_w = 0u16
+    let mid_w = inner_w
+    let prev_w = 0u16
+    if show_parent {
+        parent_w = 18u16
+        mid_w = (inner_w * 40u16) / 100u16
+        prev_w = inner_w - parent_w - mid_w - 2u16
+    } else if show_prev {
+        mid_w = (inner_w * 48u16) / 100u16
+        prev_w = inner_w - mid_w - 1u16
+    }
+    let mid_x = if show_parent { inner_x + parent_w + 1u16 } else { inner_x }
+    let prev_x = mid_x + mid_w + if show_prev { 1u16 } else { 0u16 }
+    let zero = ui.tokens.Area { x: 0u16, y: 0u16, w: 0u16, h: 0u16 }
+    let parent = if show_parent { ui.tokens.Area { x: inner_x, y: content_y, w: parent_w, h: content_h } } else { zero }
+    let mid = ui.tokens.Area { x: mid_x, y: content_y, w: mid_w, h: content_h }
+    let prev = if show_prev { ui.tokens.Area { x: prev_x, y: content_y, w: prev_w, h: content_h } } else { zero }
+    ModalLayout {
+        modal: ui.tokens.Area { x: mx, y: my, w: mw, h: mh },
+        header_y: inner_y,
+        pane_header_y: inner_y + 1u16,
+        content: ui.tokens.Area { x: inner_x, y: content_y, w: inner_w, h: content_h },
+        parent,
+        mid,
+        prev,
+        show_parent,
+        show_prev,
+    }
+}
+
+/// 按键说明弹窗外框。
+pub fn help_layout(cols: u16, rows: u16) -> ui.tokens.Area {
+    let aw = if cols > 4u16 { cols - 4u16 } else { cols }
+    let mw0 = std.num.min<u16>(aw, 74u16)
+    let mw = if mw0 < 24u16 && cols > 2u16 { cols - 2u16 } else { mw0 }
+    let ah = if rows > 4u16 { rows - 4u16 } else { rows }
+    let mh0 = std.num.min<u16>(ah, 26u16)
+    let mh = if mh0 < 8u16 && rows > 2u16 { rows - 2u16 } else { mh0 }
+    ui.tokens.Area { x: (cols - mw) / 2u16, y: (rows - mh) / 2u16, w: mw, h: mh }
+}
+
+// ---------- 基础绘制 ----------
+
+fn fill_bg(mut g: terminal.Grid, r: ui.tokens.Area, bg24: u32) {
+    terminal.clear_rect(mut g, r, cell_style(bg24, bg24))
+}
+
+fn put_at(mut g: terminal.Grid, x: u64, y: u64, max_x: u64, s: str, st: terminal.Style) -> u64 {
+    if x >= max_x { return x }
+    terminal.put_str_clipped(mut g, x, y, max_x - x, s, st)
+}
+
+fn put_centered(mut g: terminal.Grid, x0: u64, w: u64, y: u64, text: str, st: terminal.Style) {
+    if w == 0u64 { return }
+    let tw = text_cols(text)
+    let clipped = if tw > w { fit_cols(text, w) } else { text.clone() }
+    let used = std.num.min<u64>(tw, w)
+    let x = x0 + (w - used) / 2u64
+    let _ = terminal.put_str_clipped(mut g, x, y, w, clipped, st)
+}
+
+fn draw_shadow_modal(mut g: terminal.Grid, cols: u16, rows: u16, m: ui.tokens.Area, c: Colors) {
+    let rx = m.x.to_u64() + m.w.to_u64()
+    if rx < cols.to_u64() {
+        let rw = std.num.min<u64>(2u64, cols.to_u64() - rx)
+        let ry = m.y.to_u64() + 1u64
+        if ry < rows.to_u64() {
+            let rh = std.num.min<u64>(m.h.to_u64() - 1u64, rows.to_u64() - ry)
+            fill_bg(mut g, ui.tokens.Area { x: rx.to_u16(), y: ry.to_u16(), w: rw.to_u16(), h: rh.to_u16() }, c.shadow)
+        }
+    }
+    let by = m.y.to_u64() + m.h.to_u64()
+    if by < rows.to_u64() {
+        let bx = std.num.min<u64>(m.x.to_u64() + 2u64, cols.to_u64())
+        let bw = std.num.min<u64>(m.w.to_u64(), cols.to_u64() - bx)
+        if bw > 0u64 { fill_bg(mut g, ui.tokens.Area { x: bx.to_u16(), y: by.to_u16(), w: bw.to_u16(), h: 1u16 }, c.shadow) }
+    }
+}
+
+// ---------- 查看器主页面 ----------
+
+/// 绘制整帧（主页面 + 弹窗 + 页脚）。
+pub fn draw_frame(mut app: App, mut u: terminal.Screen) {
+    let c = palette_main()
+    let modal_open = !(app.modal is .None)
+    let base_c = if modal_open { palette_dim(c) } else { c }
+    let overlay_covers = !modal_open && app.has_img && app.load_error.is_empty() && protocol_is_overlay(app.protocol)
+    draw_viewer_base(app, mut u.grid, base_c, modal_open, overlay_covers)
+    if app.modal is .Picker {
+        draw_picker_modal(mut app, mut u.grid, c, app.mono_cells)
+        draw_hints_picker(app, mut u.grid, c)
+    } else if app.modal is .Help {
+        draw_help_modal(app, mut u.grid, c)
+        draw_hints_help(app, mut u.grid, c)
+    }
+}
+
+fn draw_viewer_base(app: App, mut g: terminal.Grid, c: Colors, modal_active: bool, overlay_covers: bool) {
+    if app.cols == 0u16 || app.rows == 0u16 { return }
+    let full = ui.tokens.Area { x: 0u16, y: 0u16, w: app.cols, h: app.rows }
+    fill_bg(mut g, full, c.base)
+    if small_screen(app.cols, app.rows) {
+        if app.rows >= 3u16 {
+            let mid_y = app.rows.to_u64() / 2u64
+            put_centered(mut g, 1u64, app.cols.to_u64() - 2u64, mid_y - 1u64, "终端窗口过小", cell_bold(c.amber, c.base))
+            put_centered(mut g, 1u64, app.cols.to_u64() - 2u64, mid_y, "请放大到至少 36 × 10", cell_style(c.muted, c.base))
+        } else if app.rows == 2u16 {
+            put_centered(mut g, 0u64, app.cols.to_u64(), 0u64, "窗口过小", cell_style(c.amber, c.base))
+        }
+        return
+    }
+    draw_header(app, mut g, c)
+    let pr = panel_rect(app.cols, app.rows)
+    fill_bg(mut g, pr, c.surface)
+    terminal.draw_box(mut g, pr, terminal.Border.Rounded, cell_style(c.border, c.surface))
+    draw_panel_title(app, mut g, c, pr)
+    let av = viewer_avail(app.cols, app.rows)
+    if !app.load_error.is_empty() {
+        draw_error_state(app, mut g, c, pr)
+    } else if !app.has_img {
+        draw_empty_state(mut g, c, pr)
+    } else if overlay_covers {
+        fill_bg(mut g, av, c.checker_a)
+    } else {
+        let dim = if modal_active { 0.42 } else { 1.0 }
+        draw_fallback_preview(app, mut g, c, av, dim)
+    }
+    if !modal_active {
+        draw_status_bar(app, mut g, c)
+        draw_hints_viewer(app, mut g, c)
+    }
+}
+
+fn draw_header(app: App, mut g: terminal.Grid, c: Colors) {
+    let cols = app.cols.to_u64()
+    let row = ui.tokens.Area { x: 0u16, y: 0u16, w: app.cols, h: 1u16 }
+    fill_bg(mut g, row, c.surface)
+    let mut_x = 2u64
+    mut_x = put_at(mut g, mut_x, 0u64, cols, "◆ ", cell_bold(c.accent, c.surface))
+    mut_x = put_at(mut g, mut_x, 0u64, cols, "ymi", cell_bold(c.strong, c.surface))
+    if cols >= 76u64 {
+        mut_x = put_at(mut g, mut_x, 0u64, cols, "  终端图片查看器", cell_style(c.muted, c.surface))
+    }
+    if cols >= 62u64 {
+        mut_x = put_at(mut g, mut_x, 0u64, cols, "  │  ", cell_style(c.dim, c.surface))
+    }
+    let chip = "◆ ${protocol_badge(app.protocol)}"
+    let chip_cols = text_cols(chip)
+    let idx_text = if app.siblings.len() > 0u64 && app.sibling_idx >= 0i64 { "${app.sibling_idx + 1i64} / ${app.siblings.len()}" } else { "".clone() }
+    let idx_cols = text_cols(idx_text)
+    let right_w = chip_cols + if idx_cols > 0u64 { idx_cols + 2u64 } else { 0u64 }
+    let chip_x = if cols > right_w + 3u64 { cols - right_w - 2u64 } else { cols }
+    let chip_style = match app.protocol {
+        .Kitty => cell_bold(c.green, c.surface),
+        .Iterm => cell_bold(c.accent, c.surface),
+        .Sixel => cell_bold(c.amber, c.surface),
+        _ => cell_style(c.muted, c.surface),
+    }
+    let right_start = cols
+    if chip_x < cols {
+        let _ = put_at(mut g, chip_x, 0u64, cols, chip, chip_style)
+        right_start = chip_x
+        if idx_cols > 0u64 && chip_x >= idx_cols + 2u64 {
+            let idx_x = chip_x - idx_cols - 2u64
+            let _ = put_at(mut g, idx_x, 0u64, cols, idx_text, cell_style(c.muted, c.surface))
+            right_start = idx_x
+        }
+    }
+    let path_end = if right_start > 3u64 { right_start - 2u64 } else if cols > 2u64 { cols - 2u64 } else { cols }
+    if path_end > mut_x + 6u64 {
+        let path_text = if !app.path.is_empty() {
+            home_short(app.path, app.home)
+        } else if !app.dir.is_empty() {
+            home_short(app.dir, app.home)
+        } else {
+            "~".clone()
+        }
+        let fitted = fit_cols_mid(path_text, path_end - mut_x - 1u64)
+        let _ = put_at(mut g, mut_x + 1u64, 0u64, path_end, fitted, cell_style(if app.has_img { c.text } else { c.dim }, c.surface))
+    }
+}
+
+fn draw_panel_title(app: App, mut g: terminal.Grid, c: Colors, pr: ui.tokens.Area) {
+    let title = if !app.path.is_empty() && app.load_error.is_empty() {
+        " 预览 · ${base_name(app.path)} "
+    } else {
+        " 预览 "
+    }
+    let x = pr.x.to_u64() + 3u64
+    let max_x = pr.x.to_u64() + pr.w.to_u64() - 3u64
+    if max_x > x + 2u64 {
+        let t = fit_cols(title, max_x - x)
+        let _ = put_at(mut g, x, pr.y.to_u64(), max_x, t, cell_bold(c.accent, c.surface))
+    }
+}
+
+fn draw_empty_state(mut g: terminal.Grid, c: Colors, pr: ui.tokens.Area) {
+    let inner_x = pr.x.to_u64() + 1u64
+    let inner_w = if pr.w > 2u16 { pr.w.to_u64() - 2u64 } else { 0u64 }
+    let inner_y = pr.y.to_u64() + 1u64
+    let inner_h = if pr.h > 2u16 { pr.h.to_u64() - 2u64 } else { 0u64 }
+    if inner_w == 0u64 || inner_h == 0u64 { return }
+    let show_art = inner_h >= 8u64 && inner_w >= 22u64
+    let total = if show_art { 8u64 } else { 3u64 }
+    let start = inner_y + if inner_h > total { (inner_h - total) / 2u64 } else { 0u64 }
+    let mut_y = start
+    if show_art {
+        put_centered(mut g, inner_x, inner_w, mut_y, " ╭──────────────╮ ", cell_style(c.dim, c.surface))
+        put_centered(mut g, inner_x, inner_w, mut_y + 1u64, " │  ░░░▒▒▓▓██   │ ", cell_bold(c.accent, c.surface))
+        put_centered(mut g, inner_x, inner_w, mut_y + 2u64, " │  ░▒▓██▓▒░    │ ", cell_bold(c.accent_soft, c.surface))
+        put_centered(mut g, inner_x, inner_w, mut_y + 3u64, " ╰──────────────╯ ", cell_style(c.dim, c.surface))
+        mut_y += 5u64
+    }
+    put_centered(mut g, inner_x, inner_w, mut_y, "还没有选择图片", cell_bold(c.strong, c.surface))
+    put_centered(mut g, inner_x, inner_w, mut_y + 1u64, "按 o 打开选图弹窗，浏览并预览图片", cell_style(c.muted, c.surface))
+    put_centered(mut g, inner_x, inner_w, mut_y + 2u64, "也可以运行 ymi <图片> 直接流式输出", cell_style(c.dim, c.surface))
+}
+
+fn draw_error_state(app: App, mut g: terminal.Grid, c: Colors, pr: ui.tokens.Area) {
+    let inner_x = pr.x.to_u64() + 1u64
+    let inner_w = if pr.w > 2u16 { pr.w.to_u64() - 2u64 } else { 0u64 }
+    let inner_y = pr.y.to_u64() + 1u64
+    let inner_h = if pr.h > 2u16 { pr.h.to_u64() - 2u64 } else { 0u64 }
+    if inner_w == 0u64 || inner_h == 0u64 { return }
+    let show_art = inner_h >= 8u64
+    let total = if show_art { 8u64 } else { 4u64 }
+    let start = inner_y + if inner_h > total { (inner_h - total) / 2u64 } else { 0u64 }
+    let mut_y = start
+    if show_art {
+        put_centered(mut g, inner_x, inner_w, mut_y, " ╭───────╮ ", cell_style(c.red, c.surface))
+        put_centered(mut g, inner_x, inner_w, mut_y + 1u64, " │   !   │ ", cell_bold(c.red, c.surface))
+        put_centered(mut g, inner_x, inner_w, mut_y + 2u64, " ╰───────╯ ", cell_style(c.red, c.surface))
+        mut_y += 4u64
+    }
+    put_centered(mut g, inner_x, inner_w, mut_y, "无法显示图片", cell_bold(c.strong, c.surface))
+    put_centered(mut g, inner_x, inner_w, mut_y + 1u64, fit_cols(app.load_error, inner_w), cell_style(c.muted, c.surface))
+    put_centered(mut g, inner_x, inner_w, mut_y + 2u64, fit_cols_mid(app.path, inner_w), cell_style(c.dim, c.surface))
+    put_centered(mut g, inner_x, inner_w, mut_y + 3u64, "按 o 选择其他图片，或检查文件后重试", cell_style(c.accent, c.surface))
+}
+
+fn draw_fallback_preview(app: App, mut g: terminal.Grid, c: Colors, av: ui.tokens.Area, dim: f64) {
+    if av.w == 0u16 || av.h == 0u16 { return }
+    let bw = av.w.to_u32()
+    let bh = av.h.to_u32() * 2u32
+    let buf = render_pixels(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, c.checker_a, c.checker_b, 2u32, dim)
+    if app.mono_cells || app.protocol is .Ascii {
+        draw_ascii_cells(mut g, av, buf, bw, c.text, c.surface)
+    } else {
+        draw_halfblock(mut g, av, buf, bw)
+    }
+}
+
+fn draw_status_bar(app: App, mut g: terminal.Grid, c: Colors) {
+    if app.rows < 2u16 { return }
+    let row_y = app.rows - 2u16
+    let cols = app.cols.to_u64()
+    let row = ui.tokens.Area { x: 0u16, y: row_y, w: app.cols, h: 1u16 }
+    fill_bg(mut g, row, c.surface2)
+    let y = row_y.to_u64()
+    // 右侧图片元数据
+    let right_limit = if cols > 2u64 { cols - 2u64 } else { 0u64 }
+    if app.has_img && app.load_error.is_empty() {
+        let rest = " · ${app.img_w}×${app.img_h} · ${human_size(app.file_size)}"
+        if app.siblings.len() > 0u64 && app.sibling_idx >= 0i64 { rest.push(" · ${app.sibling_idx + 1i64}/${app.siblings.len()}") }
+        let fmt_w = text_cols(app.fmt)
+        let rest_w = text_cols(rest)
+        let total_w = fmt_w + rest_w
+        if cols > total_w + 6u64 {
+            let sx = cols - total_w - 2u64
+            let mut_rx = put_at(mut g, sx, y, cols, app.fmt, cell_bold(c.accent_soft, c.surface2))
+            let _ = put_at(mut g, mut_rx, y, cols, rest, cell_style(c.muted, c.surface2))
+            right_limit = if sx > 2u64 { sx - 2u64 } else { 0u64 }
+        }
+    }
+    let mut_x = 2u64
+    let sty_dim = cell_style(c.dim, c.surface2)
+    let sty_sep = cell_style(c.dim, c.surface2)
+    if !app.load_error.is_empty() {
+        mut_x = put_at(mut g, mut_x, y, right_limit, "图片未载入", cell_bold(c.red, c.surface2))
+        mut_x = put_at(mut g, mut_x, y, right_limit, "  ·  按 o 重新选图", sty_dim)
+    } else if !app.has_img {
+        mut_x = put_at(mut g, mut_x, y, right_limit, "未选择图片", cell_style(c.muted, c.surface2))
+        mut_x = put_at(mut g, mut_x, y, right_limit, "  ·  按 o 选图", sty_dim)
+    } else {
+        // 缩放
+        mut_x = put_at(mut g, mut_x, y, right_limit, "缩放 ", sty_dim)
+        if app.vt.zoom == 1.0 {
+            mut_x = put_at(mut g, mut_x, y, right_limit, "适应", cell_bold(c.green, c.surface2))
+        } else {
+            mut_x = put_at(mut g, mut_x, y, right_limit, zoom_text(app.vt.zoom), cell_bold(c.accent, c.surface2))
+        }
+        mut_x = put_at(mut g, mut_x, y, right_limit, "  │  ", sty_sep)
+        // 旋转
+        mut_x = put_at(mut g, mut_x, y, right_limit, "旋转 ", sty_dim)
+        mut_x = put_at(mut g, mut_x, y, right_limit, "${app.vt.rotation}°", cell_bold(if app.vt.rotation == 0i32 { c.muted } else { c.amber }, c.surface2))
+        mut_x = put_at(mut g, mut_x, y, right_limit, "  │  ", sty_sep)
+        // 镜像
+        mut_x = put_at(mut g, mut_x, y, right_limit, "镜像 ", sty_dim)
+        if !app.vt.mirror_h && !app.vt.mirror_v {
+            let _ = put_at(mut g, mut_x, y, right_limit, "关", cell_style(c.dim, c.surface2))
+        } else {
+            let flag = ""
+            if app.vt.mirror_h { flag.push("水平") }
+            if app.vt.mirror_v { if !flag.is_empty() { flag.push("+") }; flag.push("垂直") }
+            let _ = put_at(mut g, mut_x, y, right_limit, flag, cell_bold(c.amber, c.surface2))
+        }
+    }
+}
+
+fn hint_item(mut g: terminal.Grid, x0: u64, y: u64, max_x: u64, c: Colors, key: str, label: str, first: bool) -> u64 {
+    let sep_w = if first { 0u64 } else { 3u64 }
+    let total = sep_w + text_cols(key) + 1u64 + text_cols(label)
+    if x0 + total > max_x { return x0 }
+    let mut_x = x0
+    if !first { mut_x = put_at(mut g, mut_x, y, max_x, " · ", cell_style(c.dim, c.base)) }
+    mut_x = put_at(mut g, mut_x, y, max_x, key, cell_bold(c.amber, c.base))
+    mut_x = put_at(mut g, mut_x, y, max_x, " ", cell_style(c.muted, c.base))
+    put_at(mut g, mut_x, y, max_x, label, cell_style(c.muted, c.base))
+}
+
+fn hints_row_begin(app: App, mut g: terminal.Grid, c: Colors) -> (u64, u64, u64) {
+    let row_y = app.rows - 1u16
+    let row = ui.tokens.Area { x: 0u16, y: row_y, w: app.cols, h: 1u16 }
+    fill_bg(mut g, row, c.base)
+    let cols = app.cols.to_u64()
+    (row_y.to_u64(), 2u64, if cols > 2u64 { cols - 2u64 } else { 0u64 })
+}
+
+fn draw_hints_viewer(app: App, mut g: terminal.Grid, c: Colors) {
+    let (y, x0, max_x) = hints_row_begin(app, mut g, c)
+    let mut_x = x0
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "o", "选图", mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "←↑↓→", "平移", mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "+ -", "缩放", mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "r", "旋转", mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "m", "镜像", mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "0", "适应", mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "?", "帮助", mut_x == x0)
+    let _ = hint_item(mut g, mut_x, y, max_x, c, "q", "退出", mut_x == x0)
+}
+
+fn draw_hints_picker(app: App, mut g: terminal.Grid, c: Colors) {
+    let (y, x0, max_x) = hints_row_begin(app, mut g, c)
+    let mut_x = x0
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "↑↓", "选择", mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "Enter", "打开", mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "←", "上级", mut_x == x0)
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "输入", "筛选", mut_x == x0)
+    let _ = hint_item(mut g, mut_x, y, max_x, c, "Esc", "关闭", mut_x == x0)
+}
+
+fn draw_hints_help(app: App, mut g: terminal.Grid, c: Colors) {
+    let (y, x0, max_x) = hints_row_begin(app, mut g, c)
+    let mut_x = x0
+    mut_x = hint_item(mut g, mut_x, y, max_x, c, "Esc", "关闭", mut_x == x0)
+    let _ = hint_item(mut g, mut_x, y, max_x, c, "?", "返回", mut_x == x0)
+}
+
+// ---------- 选图弹窗 ----------
+
+fn draw_pane_header(mut g: terminal.Grid, c: Colors, x: u64, y: u64, w: u64, label: str, focused: bool) {
+    if w == 0u64 { return }
+    let st = if focused { cell_bold(c.accent, c.modal) } else { cell_bold(c.muted, c.modal) }
+    let text = " $label"
+    let _ = put_at(mut g, x, y, x + w, fit_cols(text, w), st)
+}
+
+fn draw_picker_header(app: App, mut g: terminal.Grid, c: Colors, area: ui.tokens.Area) {
+    let x0 = area.x.to_u64()
+    let w = area.w.to_u64()
+    let y = area.y.to_u64()
+    if w == 0u64 { return }
+    let right_text = if !app.picker.message.is_empty() {
+        app.picker.message.clone()
+    } else if !app.picker.filter.is_empty() {
+        "${app.picker.view.len()} / ${app.picker.all.len()} 项"
+    } else {
+        "${app.picker.all.len()} 项"
+    }
+    let rw = text_cols(right_text)
+    let rx = if x0 + w > rw + 1u64 { x0 + w - rw - 1u64 } else { x0 }
+    let right_style = if !app.picker.message.is_empty() { cell_bold(c.amber, c.modal) } else { cell_style(c.muted, c.modal) }
+    if rx > x0 { let _ = put_at(mut g, rx, y, x0 + w, right_text, right_style) }
+    let left_limit = if rx > x0 + 2u64 { rx - 2u64 } else { x0 }
+    let mut_x = x0 + 1u64
+    mut_x = put_at(mut g, mut_x, y, left_limit, "▸ ", cell_bold(c.accent, c.modal))
+    if left_limit > mut_x + 4u64 {
+        let dir_txt = home_short(app.picker.cwd, app.home)
+        let _ = put_at(mut g, mut_x, y, left_limit, fit_cols_mid(dir_txt, left_limit - mut_x), cell_bold(c.text, c.modal))
+    }
+}
+
+fn draw_parent_pane(app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Area) {
+    let x0 = r.x.to_u64()
+    let w = r.w.to_u64()
+    let y0 = r.y.to_u64()
+    let h = r.h.to_u64()
+    if w == 0u64 || h == 0u64 { return }
+    if app.picker.parent_items.is_empty() {
+        put_centered(mut g, x0, w, y0 + h / 2u64, "已是根目录", cell_style(c.dim, c.modal))
+        return
+    }
+    let count = std.num.min<u64>(app.picker.parent_items.len(), h)
+    let row_i = 0u64
+    while row_i < count {
+        let y = y0 + row_i
+        let hovered = app.picker.parent_hover >= 0i64 && app.picker.parent_hover.to_u64() == row_i
+        let bg = if hovered { c.selection_soft } else { c.modal }
+        fill_bg(mut g, ui.tokens.Area { x: r.x, y: r.y + row_i.to_u16(), w: r.w, h: 1u16 }, bg)
+        let max_x = x0 + w - 1u64
+        let mut_x = x0 + 1u64
+        if app.picker.parent_items[row_i].is_parent {
+            mut_x = put_at(mut g, mut_x, y, max_x, ".. ", cell_bold(c.amber, bg))
+            let _ = put_at(mut g, mut_x, y, max_x, "上级目录", cell_style(c.muted, bg))
+        } else {
+            let name = app.picker.parent_items[row_i].name.clone()
+            mut_x = put_at(mut g, mut_x, y, max_x, "▸ ", cell_style(c.amber, bg))
+            let avail = if max_x > mut_x { max_x - mut_x } else { 0u64 }
+            if avail > 0u64 {
+                let _ = put_at(mut g, mut_x, y, max_x, fit_cols_mid(name, avail), cell_style(if hovered { c.strong } else { c.text }, bg))
+            }
+        }
+        row_i += 1u64
+    }
+}
+
+fn draw_mid_pane(mut app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Area) {
+    let x0 = r.x.to_u64()
+    let w = r.w.to_u64()
+    let y0 = r.y.to_u64()
+    let h = r.h.to_u64()
+    if w == 0u64 || h == 0u64 { return }
+    if app.picker.view.is_empty() {
+        let msg = if !app.picker.message.is_empty() {
+            app.picker.message.clone()
+        } else if !app.picker.filter.is_empty() {
+            "没有匹配的条目".clone()
+        } else {
+            "此目录没有图片".clone()
+        }
+        let cy = y0 + if h > 1u64 { h / 2u64 - 1u64 } else { 0u64 }
+        put_centered(mut g, x0, w, cy, msg, cell_bold(c.muted, c.modal))
+        if h >= 3u64 {
+            let sub = if !app.picker.filter.is_empty() { "退格键修改筛选 · Esc 关闭" } else { "按 ← 返回上级目录" }
+            put_centered(mut g, x0, w, cy + 1u64, sub, cell_style(c.dim, c.modal))
+        }
+        return
+    }
+    let total = app.picker.view.len()
+    let scroll = app.picker.scroll
+    let count = std.num.min<u64>(h, total - scroll)
+    let has_bar = total > h
+    let bar_w = if has_bar { 1u64 } else { 0u64 }
+    let content_w = if w > bar_w { w - bar_w } else { w }
+    let max_x = x0 + content_w
+    let row_i = 0u64
+    while row_i < count {
+        let view_i = scroll + row_i
+        let all_i = app.picker.view[view_i]
+        let selected = view_i == app.picker.selected
+        let y = y0 + row_i
+        let bg = if selected { c.selection } else { c.modal }
+        fill_bg(mut g, ui.tokens.Area { x: r.x, y: r.y + row_i.to_u16(), w: r.w, h: 1u16 }, bg)
+        let mut_x = x0
+        if selected { mut_x = put_at(mut g, mut_x, y, max_x, "▌", cell_bold(c.accent, bg)) } else { mut_x = put_at(mut g, mut_x, y, max_x, " ", cell_style(c.dim, bg)) }
+        let is_dir = app.picker.all[all_i].is_dir
+        let name = app.picker.all[all_i].name.clone()
+        let ext = app.picker.all[all_i].ext.clone()
+        if is_dir {
+            mut_x = put_at(mut g, mut_x, y, max_x, "▸ ", cell_style(if selected { c.amber } else { c.amber }, bg))
+        } else {
+            mut_x = put_at(mut g, mut_x, y, max_x, "◆ ", cell_style(if selected { c.accent } else { c.accent_soft }, bg))
+        }
+        let badge = if is_dir { "目录".clone() } else { format_badge(ext) }
+        let bw = text_cols(badge)
+        let badge_x = if max_x > bw + 1u64 { max_x - bw - 1u64 } else { max_x }
+        let name_w = if badge_x > mut_x + 1u64 { badge_x - mut_x - 1u64 } else if max_x > mut_x { max_x - mut_x } else { 0u64 }
+        if name_w > 0u64 {
+            let fitted = fit_cols_mid(name, name_w)
+            let st = if selected { cell_bold(c.strong, bg) } else { cell_style(c.text, bg) }
+            let _ = put_at(mut g, mut_x, y, max_x, fitted, st)
+        }
+        if badge_x < max_x {
+            let st = if selected { cell_bold(c.accent_soft, bg) } else { cell_style(c.dim, bg) }
+            let _ = put_at(mut g, badge_x, y, max_x, badge, st)
+        }
+        row_i += 1u64
+    }
+    if has_bar {
+        let sx = x0 + w - 1u64
+        let thumb_h = std.num.max<u64>(1u64, (h * h) / total)
+        let thumb_y = if total > h { (scroll * (h - thumb_h)) / (total - h) } else { 0u64 }
+        let k = 0u64
+        while k < h {
+            let y = y0 + k
+            let thumb = k >= thumb_y && k < thumb_y + thumb_h
+            if thumb { let _ = put_at(mut g, sx, y, sx + 1u64, "▐", cell_style(c.accent_soft, c.modal)) }
+            else { let _ = put_at(mut g, sx, y, sx + 1u64, "│", cell_style(c.border, c.modal)) }
+            k += 1u64
+        }
+    }
+}
+
+fn preview_pair(mut g: terminal.Grid, x: u64, y: u64, max_x: u64, c: Colors, label: str, value: str, val_rgb: u32) -> u64 {
+    let mut_x = put_at(mut g, x, y, max_x, label, cell_style(c.dim, c.modal))
+    put_at(mut g, mut_x, y, max_x, value, cell_style(val_rgb, c.modal))
+}
+
+fn draw_preview_pane(app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Area, use_ascii: bool) {
+    let x0 = r.x.to_u64()
+    let w = r.w.to_u64()
+    let y0 = r.y.to_u64()
+    let h = r.h.to_u64()
+    if w == 0u64 || h == 0u64 { return }
+    let cur_opt = picker_current_index(app.picker)
+    if cur_opt is .None {
+        put_centered(mut g, x0, w, y0 + h / 2u64, "未选择条目", cell_style(c.dim, c.modal))
+        return
+    }
+    let cur = cur_opt ?? 0u64
+    if app.picker.preview_is_dir {
+        let name = app.picker.all[cur].name.clone()
+        let lines = 4u64
+        let start = y0 + if h > lines { (h - lines) / 2u64 } else { 0u64 }
+        put_centered(mut g, x0, w, start, "▸", cell_bold(c.amber, c.modal))
+        put_centered(mut g, x0, w, start + 1u64, name, cell_bold(c.strong, c.modal))
+        put_centered(mut g, x0, w, start + 2u64, "文件夹", cell_style(c.muted, c.modal))
+        if h > lines { put_centered(mut g, x0, w, start + 3u64, "按 Enter 进入目录", cell_style(c.accent, c.modal)) }
+        return
+    }
+    if app.picker.preview_failed {
+        put_centered(mut g, x0, w, y0 + if h > 1u64 { h / 2u64 - 1u64 } else { 0u64 }, "! 无法预览", cell_bold(c.red, c.modal))
+        put_centered(mut g, x0, w, y0 + h / 2u64, fit_cols(app.picker.preview_reason, w), cell_style(c.muted, c.modal))
+        if h >= 4u64 { put_centered(mut g, x0, w, y0 + h / 2u64 + 1u64, "按 Enter 仍可尝试打开", cell_style(c.dim, c.modal)) }
+        return
+    }
+    if !app.picker.preview_loaded {
+        put_centered(mut g, x0, w, y0 + h / 2u64, "正在读取预览", cell_style(c.dim, c.modal))
+        return
+    }
+    let px = x0 + 1u64
+    let pw = if w > 2u64 { w - 2u64 } else { 1u64 }
+    let info_h = 5u64
+    let info_y = y0
+    if h >= info_h + 4u64 && pw >= 10u64 {
+        let th = h - info_h - 1u64
+        let tw32 = pw.to_u32()
+        let th32 = th.to_u32()
+        let buf = render_pixels(app.picker.preview_image.pixels, app.picker.preview_image.w, app.picker.preview_image.h, ViewTransform {}, tw32, th32 * 2u32, c.checker_a, c.checker_b, 2u32, 1.0)
+        let tr = ui.tokens.Area { x: px.to_u16(), y: y0.to_u16(), w: pw.to_u16(), h: th.to_u16() }
+        if use_ascii {
+            draw_ascii_cells(mut g, tr, buf, tw32, c.text, c.modal)
+        } else {
+            draw_halfblock(mut g, tr, buf, tw32)
+        }
+        info_y = y0 + th + 1u64
+    } else if h >= 9u64 {
+        info_y = y0 + 2u64
+    }
+    let max_x = x0 + w - 1u64
+    if info_y < y0 + h {
+        let name = base_name(app.picker.preview_path)
+        let _ = put_at(mut g, px, info_y, max_x, fit_cols_mid(name, pw), cell_bold(c.strong, c.modal))
+    }
+    if info_y + 1u64 < y0 + h { let _ = preview_pair(mut g, px, info_y + 1u64, max_x, c, "尺寸 ", fit_cols(app.picker.preview_dims, if pw > 5u64 { pw - 5u64 } else { 1u64 }), c.text) }
+    if info_y + 2u64 < y0 + h {
+        let fmtv = app.picker.preview_fmt.clone()
+        if app.picker.preview_has_alpha { fmtv.push(" · 透明") }
+        let _ = preview_pair(mut g, px, info_y + 2u64, max_x, c, "格式 ", fit_cols(fmtv, if pw > 5u64 { pw - 5u64 } else { 1u64 }), c.accent_soft)
+    }
+    if info_y + 3u64 < y0 + h { let _ = preview_pair(mut g, px, info_y + 3u64, max_x, c, "体积 ", fit_cols(human_size(app.picker.preview_size), if pw > 5u64 { pw - 5u64 } else { 1u64 }), c.text) }
+    if info_y + 4u64 < y0 + h {
+        let mt = if app.picker.preview_modified.is_empty() { "未知".clone() } else { app.picker.preview_modified.clone() }
+        let _ = preview_pair(mut g, px, info_y + 4u64, max_x, c, "修改 ", fit_cols(mt, if pw > 5u64 { pw - 5u64 } else { 1u64 }), c.muted)
+    }
+}
+
+fn draw_picker_modal(mut app: App, mut g: terminal.Grid, c: Colors, use_ascii: bool) {
+    let cols = app.cols
+    let rows = app.rows
+    if cols == 0u16 || rows == 0u16 { return }
+    let L = modal_layout(cols, rows)
+    let m = L.modal
+    draw_shadow_modal(mut g, cols, rows, m, c)
+    fill_bg(mut g, m, c.modal)
+    terminal.draw_box(mut g, m, terminal.Border.Rounded, cell_style(c.border_hot, c.modal))
+    let top_limit = m.x.to_u64() + m.w.to_u64() - 3u64
+    let title = " ◆ 选择图片 "
+    let title_x = m.x.to_u64() + 3u64
+    let _ = put_at(mut g, title_x, m.y.to_u64(), top_limit, title, cell_bold(c.accent, c.modal))
+    // 顶边右侧筛选摘要
+    if !app.picker.filter.is_empty() && m.w > 34u16 {
+        let ftxt = fit_cols(" 筛选: ${app.picker.filter} ", m.w.to_u64() - 24u64)
+        let fw = text_cols(ftxt)
+        let fx = m.x.to_u64() + m.w.to_u64() - fw - 2u64
+        if fx > title_x + text_cols(title) + 2u64 {
+            let _ = put_at(mut g, fx, m.y.to_u64(), m.x.to_u64() + m.w.to_u64() - 1u64, ftxt, cell_bold(c.amber, c.modal))
+        }
+    }
+    let header_area = ui.tokens.Area { x: L.content.x, y: L.header_y, w: L.content.w, h: 1u16 }
+    draw_picker_header(app, mut g, c, header_area)
+    let ph_y = L.pane_header_y.to_u64()
+    if L.show_parent { draw_pane_header(mut g, c, L.parent.x.to_u64(), ph_y, L.parent.w.to_u64(), "上级", false) }
+    draw_pane_header(mut g, c, L.mid.x.to_u64(), ph_y, L.mid.w.to_u64(), "当前目录", true)
+    if L.show_prev { draw_pane_header(mut g, c, L.prev.x.to_u64(), ph_y, L.prev.w.to_u64(), "预览", false) }
+    let sep_y = ph_y
+    let sep_len = L.content.h.to_u64() + 1u64
+    if L.show_parent {
+        terminal.vline(mut g, L.parent.x.to_u64() + L.parent.w.to_u64(), sep_y, sep_len, terminal.Border.Single, cell_style(c.border, c.modal))
+    }
+    if L.show_prev {
+        terminal.vline(mut g, L.prev.x.to_u64() - 1u64, sep_y, sep_len, terminal.Border.Single, cell_style(c.border, c.modal))
+    }
+    if L.show_parent { draw_parent_pane(app, mut g, c, L.parent) }
+    picker_clamp_scroll(mut app.picker, L.content.h.to_u64())
+    draw_mid_pane(mut app, mut g, c, L.mid)
+    if L.show_prev { draw_preview_pane(app, mut g, c, L.prev, use_ascii) }
+}
+
+// ---------- 按键说明弹窗 ----------
+
+fn help_line(mut g: terminal.Grid, c: Colors, x0: u64, y: u64, w: u64, key: str, desc: str) {
+    let max_x = x0 + w
+    let key_w = 14u64
+    if max_x <= x0 + key_w {
+        let _ = put_at(mut g, x0, y, max_x, fit_cols(desc, w), cell_style(c.text, c.modal))
+        return
+    }
+    let _ = put_at(mut g, x0, y, max_x, fit_cols(key, key_w - 1u64), cell_bold(c.amber, c.modal))
+    let _ = put_at(mut g, x0 + key_w, y, max_x, fit_cols(desc, max_x - x0 - key_w), cell_style(c.text, c.modal))
+}
+
+fn draw_help_modal(app: App, mut g: terminal.Grid, c: Colors) {
+    let cols = app.cols
+    let rows = app.rows
+    if cols == 0u16 || rows == 0u16 { return }
+    let m = help_layout(cols, rows)
+    draw_shadow_modal(mut g, cols, rows, m, c)
+    fill_bg(mut g, m, c.modal)
+    terminal.draw_box(mut g, m, terminal.Border.Rounded, cell_style(c.border_hot, c.modal))
+    let title_x = m.x.to_u64() + 3u64
+    let max_top = m.x.to_u64() + m.w.to_u64() - 3u64
+    let _ = put_at(mut g, title_x, m.y.to_u64(), max_top, " ◆ 按键说明 ", cell_bold(c.accent, c.modal))
+    let x0 = m.x.to_u64() + 3u64
+    let w = if m.w > 6u16 { m.w.to_u64() - 6u64 } else { 1u64 }
+    let y0 = m.y.to_u64() + 2u64
+    let y_end = m.y.to_u64() + m.h.to_u64() - 1u64
+    let mut_y = y0
+    // 标题与快捷键条目：0 表示分组标题。
+    let lines: [str; 21] = [
+        "H|查看图片",
+        "|← ↑ ↓ →|平移；放大后可移动，也可按住鼠标拖动",
+        "|+ - 滚轮|放大 / 缩小",
+        "|0 / x|适应窗口（保留旋转与镜像） / 重置全部",
+        "|r / R|顺时针 / 逆时针旋转 90°",
+        "|. / ,|顺时针 / 逆时针旋转 15°",
+        "|m / M|水平镜像 / 垂直镜像",
+        "|n / p|下一张 / 上一张图片",
+        "|o / Tab|打开选图弹窗",
+        "|? / q|按键说明 / 退出",
+        "H|选图弹窗",
+        "|← ↑ ↓ →|选择条目；← 在筛选为空时返回上级",
+        "|Enter|进入目录，或打开选中的图片",
+        "|直接输入|实时筛选；退格键删除字符",
+        "|Home / End|第一项 / 最后一项",
+        "|PgUp / PgDn|按页浏览",
+        "|Esc|清空筛选；再次按下关闭弹窗",
+        "|鼠标|单击选中，再次单击打开；滚轮浏览",
+        "H|小提示",
+        "|· 旋转与镜像|会立即作用到主预览与弹窗缩略图",
+        "|· 协议徽标|标题栏右侧显示当前 Kitty / Sixel 等协议",
+    ]
+    let i = 0u64
+    while i < lines.len() && mut_y < y_end {
+        let row = lines[i].clone()
+        i += 1u64
+        let p1 = row.find("|") ?? 0u64
+        let kind = row[0..p1].clone()
+        let rest = row[p1 + 1u64..row.len()].clone()
+        if kind == "H" {
+            if mut_y > y0 { mut_y += 1u64 }
+            if mut_y >= y_end { break }
+            let _ = put_at(mut g, x0, mut_y, x0 + w, "◆ ", cell_bold(c.accent, c.modal))
+            let _ = put_at(mut g, x0 + 2u64, mut_y, x0 + w, rest, cell_bold(c.strong, c.modal))
+        } else {
+            let p2 = rest.find("|") ?? 0u64
+            let key = rest[0..p2].clone()
+            let desc = rest[p2 + 1u64..rest.len()].clone()
+            help_line(mut g, c, x0, mut_y, w, key, desc)
+        }
+        mut_y += 1u64
+    }
+}
