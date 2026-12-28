@@ -32,6 +32,10 @@ pub struct App {
     overlay_key: u64,
     overlay_sent_key: u64,
     overlay_live: bool,
+    overlay_is_kitty: bool,
+    picker_overlay_key: u64,
+    picker_sent_key: u64,
+    picker_live: bool,
     drag_active: bool,
     drag_col: i32,
     drag_row: i32,
@@ -67,6 +71,10 @@ fn app_new(cols: u16, rows: u16, override: Option<Protocol>, home: str) -> App {
         overlay_key: 1u64,
         overlay_sent_key: 0u64,
         overlay_live: false,
+        overlay_is_kitty: false,
+        picker_overlay_key: 1u64,
+        picker_sent_key: 0u64,
+        picker_live: false,
         drag_active: false,
         drag_col: 0i32,
         drag_row: 0i32,
@@ -84,6 +92,14 @@ fn refresh_siblings(mut app: App) needs { std.sys.Fs } {
         if app.siblings[i].path == app.path { app.sibling_idx = i.to_i64(); break }
         i += 1u64
     }
+}
+
+/// 当前查看器可用区域的像素尺寸：与 render_pixels 使用同一坐标系，避免单元格宽高比导致的平移钳制错误。
+fn app_avail_px(app: App) -> (u32, u32) {
+    let av = viewer_avail(app.cols, app.rows)
+    let pw = std.num.max<u32>(1u32, av.w.to_u32() * app.cell_w)
+    let ph = std.num.max<u32>(1u32, av.h.to_u32() * app.cell_h)
+    (pw, ph)
 }
 
 fn app_load_file(mut app: App, path: str, reset_vt: bool) needs { std.sys.Fs } {
@@ -108,21 +124,21 @@ fn app_load_file(mut app: App, path: str, reset_vt: bool) needs { std.sys.Fs } {
     let _ = ok
     refresh_siblings(mut app)
     if reset_vt { app.vt = ViewTransform {} }
-    let av = viewer_avail(app.cols, app.rows)
-    app.vt = clamp_view(app.vt, app.img_w, app.img_h, av.w.to_u32(), av.h.to_u32())
+    let (pw, ph) = app_avail_px(app)
+    app.vt = clamp_view(app.vt, app.img_w, app.img_h, pw, ph)
     app.overlay_key += 1u64
     app.drag_active = false
 }
 
 fn app_set_transform(mut app: App, vt: ViewTransform) {
-    let av = viewer_avail(app.cols, app.rows)
-    app.vt = clamp_view(vt, app.img_w, app.img_h, av.w.to_u32(), av.h.to_u32())
+    let (pw, ph) = app_avail_px(app)
+    app.vt = clamp_view(vt, app.img_w, app.img_h, pw, ph)
     app.overlay_key += 1u64
 }
 
 fn app_zoom(mut app: App, factor: f64) {
-    let av = viewer_avail(app.cols, app.rows)
-    let nvt = zoom_view(app.vt, factor, app.img_w, app.img_h, av.w.to_u32(), av.h.to_u32())
+    let (pw, ph) = app_avail_px(app)
+    let nvt = zoom_view(app.vt, factor, app.img_w, app.img_h, pw, ph)
     app.vt = nvt
     app.overlay_key += 1u64
 }
@@ -132,9 +148,9 @@ fn app_rotate(mut app: App, delta: i32) {
 }
 
 fn app_pan(mut app: App, dx: f64, dy: f64, big: bool) {
-    let av = viewer_avail(app.cols, app.rows)
+    let (pw, ph) = app_avail_px(app)
     let step = if big { 0.20 } else { 0.08 }
-    app_set_transform(mut app, pan_view(app.vt, dx * step, dy * step, app.img_w, app.img_h, av.w.to_u32(), av.h.to_u32()))
+    app_set_transform(mut app, pan_view(app.vt, dx * step, dy * step, app.img_w, app.img_h, pw, ph))
 }
 
 fn app_select_sibling(mut app: App, delta: i64) needs { std.sys.Fs } {
@@ -151,7 +167,13 @@ fn app_open_picker(mut app: App, dir: str, select_path: str) needs { std.sys.Fs,
     let _ = ok
     app.modal = ModalKind.Picker
     app.overlay_key += 1u64
+    app.picker_overlay_key += 1u64
     app.drag_active = false
+}
+
+/// 选图弹窗的选中项、筛选或目录变化时，单独刷新上层预览覆盖层。
+fn picker_preview_changed(mut app: App) {
+    app.picker_overlay_key += 1u64
 }
 
 fn picker_activate(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
@@ -162,17 +184,22 @@ fn picker_activate(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
     let path = app.picker.all[idx].path.clone()
     if is_dir {
         let _ = picker_load_dir(mut app.picker, path)
+        picker_preview_changed(mut app)
         return
     }
     app.modal = ModalKind.None
     app.overlay_key += 1u64
+    app.picker_overlay_key += 1u64
     app_load_file(mut app, path, true)
 }
 
 fn picker_go_parent(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
     let cur = app.picker.cwd.clone()
     let parent = parent_dir(cur)
-    if !parent.is_empty() { let _ = picker_load_dir(mut app.picker, parent) }
+    if !parent.is_empty() {
+        let _ = picker_load_dir(mut app.picker, parent)
+        picker_preview_changed(mut app)
+    }
 }
 
 fn viewer_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, std.sys.FsSys, std.sys.Clock } {
@@ -189,6 +216,7 @@ fn viewer_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
     if code == '?' || code == terminal.KEY_F1 {
         app.modal = ModalKind.Help
         app.overlay_key += 1u64
+        app.picker_overlay_key += 1u64
         app.drag_active = false
         return
     }
@@ -220,28 +248,33 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
     if code == terminal.KEY_ESCAPE {
         if !app.picker.filter.is_empty() {
             picker_set_filter(mut app.picker, "")
+            picker_preview_changed(mut app)
         } else {
             app.modal = ModalKind.None
             app.overlay_key += 1u64
+            app.picker_overlay_key += 1u64
         }
         return
     }
-    if code == terminal.KEY_UP { picker_step(mut app.picker, -1i64); return }
-    if code == terminal.KEY_DOWN { picker_step(mut app.picker, 1i64); return }
+    if code == terminal.KEY_UP { picker_step(mut app.picker, -1i64); picker_preview_changed(mut app); return }
+    if code == terminal.KEY_DOWN { picker_step(mut app.picker, 1i64); picker_preview_changed(mut app); return }
     if code == terminal.KEY_HOME {
         let s = app.picker.selected
         picker_step(mut app.picker, -s.to_i64())
+        picker_preview_changed(mut app)
         return
     }
     if code == terminal.KEY_END {
         let n = app.picker.view.len()
         if n > 0u64 { picker_step(mut app.picker, (n - 1u64).to_i64() - app.picker.selected.to_i64()) }
+        picker_preview_changed(mut app)
         return
     }
     if code == terminal.KEY_PAGE_UP || code == terminal.KEY_PAGE_DOWN {
         let l = modal_layout(app.cols, app.rows)
         let page = if l.content.h > 1u16 { (l.content.h - 1u16).to_i64() } else { 1i64 }
         if code == terminal.KEY_PAGE_UP { picker_step(mut app.picker, -page) } else { picker_step(mut app.picker, page) }
+        picker_preview_changed(mut app)
         return
     }
     if code == terminal.KEY_LEFT {
@@ -253,6 +286,7 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
         if !app.picker.filter.is_empty() {
             let nf = drop_last_char(app.picker.filter)
             picker_set_filter(mut app.picker, nf)
+            picker_preview_changed(mut app)
         } else {
             picker_go_parent(mut app)
         }
@@ -261,14 +295,16 @@ fn picker_key(mut app: App, code: u32, mods: u8, now: u64) needs { std.sys.Fs, s
     if code == terminal.KEY_TAB {
         app.modal = ModalKind.None
         app.overlay_key += 1u64
+        app.picker_overlay_key += 1u64
         return
     }
-    if ctrl && code == 'u' { picker_set_filter(mut app.picker, ""); return }
+    if ctrl && code == 'u' { picker_set_filter(mut app.picker, ""); picker_preview_changed(mut app); return }
     if !ctrl && code >= 32u32 && code != 127u32 {
         if app.picker.filter.len() < 48u64 {
             let nf = app.picker.filter.clone()
             nf.push_scalar(code)
             picker_set_filter(mut app.picker, nf)
+            picker_preview_changed(mut app)
         }
     }
     let _ = now
@@ -278,6 +314,7 @@ fn help_key(mut app: App, code: u32) {
     if code == terminal.KEY_ESCAPE || code == '?' || code == 'q' || code == terminal.KEY_ENTER {
         app.modal = ModalKind.None
         app.overlay_key += 1u64
+        app.picker_overlay_key += 1u64
     }
 }
 
@@ -285,18 +322,18 @@ fn picker_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
     let cols = app.cols
     let rows = app.rows
     if small_screen(cols, rows) {
-        if kind == terminal.MOUSE_PRESS { app.modal = ModalKind.None; app.overlay_key += 1u64 }
+        if kind == terminal.MOUSE_PRESS { app.modal = ModalKind.None; app.overlay_key += 1u64; app.picker_overlay_key += 1u64 }
         return
     }
     let L = modal_layout(cols, rows)
     let m = L.modal
     let inside = col >= m.x.to_u32() && col < (m.x + m.w).to_u32() && row >= m.y.to_u32() && row < (m.y + m.h).to_u32()
     if !inside {
-        if kind == terminal.MOUSE_PRESS { app.modal = ModalKind.None; app.overlay_key += 1u64 }
+        if kind == terminal.MOUSE_PRESS { app.modal = ModalKind.None; app.overlay_key += 1u64; app.picker_overlay_key += 1u64 }
         return
     }
-    if kind == terminal.MOUSE_SCROLL_UP { picker_step(mut app.picker, -1i64); return }
-    if kind == terminal.MOUSE_SCROLL_DOWN { picker_step(mut app.picker, 1i64); return }
+    if kind == terminal.MOUSE_SCROLL_UP { picker_step(mut app.picker, -1i64); picker_preview_changed(mut app); return }
+    if kind == terminal.MOUSE_SCROLL_DOWN { picker_step(mut app.picker, 1i64); picker_preview_changed(mut app); return }
     let cy0 = L.content.y.to_u32()
     let cy1 = cy0 + L.content.h.to_u32()
     if kind == terminal.MOUSE_MOVE || kind == terminal.MOUSE_DRAG {
@@ -313,6 +350,7 @@ fn picker_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
         if vi < app.picker.parent_items.len() {
             let path = app.picker.parent_items[vi].path.clone()
             let _ = picker_load_dir(mut app.picker, path)
+            picker_preview_changed(mut app)
         }
         return
     }
@@ -329,6 +367,7 @@ fn picker_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
                 picker_activate(mut app)
             } else {
                 picker_choose(mut app.picker, vi)
+                picker_preview_changed(mut app)
                 app.picker.last_click_row = r.to_i64()
                 app.picker.last_click_ns = now
             }
@@ -346,6 +385,7 @@ fn handle_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
         if kind == terminal.MOUSE_PRESS || kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
             app.modal = ModalKind.None
             app.overlay_key += 1u64
+            app.picker_overlay_key += 1u64
         }
         return
     }
@@ -375,7 +415,8 @@ fn handle_mouse(mut app: App, kind: u8, button: u8, col: u32, row: u32, now: u64
             if dc != 0i32 || dr != 0i32 {
                 let dx = dc.to_f64() / av.w.to_f64()
                 let dy = dr.to_f64() / av.h.to_f64()
-                let nvt = pan_view(app.vt, dx, dy, app.img_w, app.img_h, av.w.to_u32(), av.h.to_u32())
+                let (pw, ph) = app_avail_px(app)
+                let nvt = pan_view(app.vt, dx, dy, app.img_w, app.img_h, pw, ph)
                 app.vt = nvt
                 app.overlay_key += 1u64
                 app.drag_col = col.to_i32()
@@ -406,6 +447,8 @@ fn handle_event(mut app: App, mut u: terminal.Screen, ev: terminal.Event, now: u
             app.rows = u.rows
             app.overlay_key += 1u64
             app.overlay_sent_key = 0u64
+            app.picker_overlay_key += 1u64
+            app.picker_sent_key = 0u64
             app.drag_active = false
         },
         _ => (),
@@ -413,49 +456,121 @@ fn handle_event(mut app: App, mut u: terminal.Screen, ev: terminal.Event, now: u
 }
 
 fn sync_overlay(mut app: App, mut h: terminal.Host) -> bool needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
-    let want_overlay = app.modal is .None && app.has_img && app.load_error.is_empty() && protocol_is_overlay(app.protocol) && !small_screen(app.cols, app.rows)
     let out = std.bytes.Bytes.with_capacity(1024u64)
-    if !want_overlay {
-        if app.overlay_live {
+    let wrote = false
+    if app.protocol is .Kitty && !small_screen(app.cols, app.rows) {
+        let want_main = app.has_img && app.load_error.is_empty()
+        let thumb_opt: Option<ui.tokens.Area> = Option.None
+        if app.modal is .Picker { thumb_opt = picker_thumb_rect(app) }
+        let want_picker = thumb_opt is .Some(_)
+        let main_update = want_main && (!app.overlay_live || !app.overlay_is_kitty || app.overlay_sent_key != app.overlay_key)
+        let picker_update = want_picker && (!app.picker_live || app.picker_sent_key != app.picker_overlay_key)
+        if !want_main && app.overlay_live {
+            if app.overlay_is_kitty {
+                kitty_delete(mut out, KITTY_IMAGE_ID)
+                wrote = true
+            }
+        }
+        if !want_picker && app.picker_live {
+            kitty_delete(mut out, KITTY_PICKER_IMAGE_ID)
+            wrote = true
+        }
+        if main_update {
+            let av = viewer_avail(app.cols, app.rows)
+            let aw_px = av.w.to_u32() * app.cell_w
+            let ah_px = av.h.to_u32() * app.cell_h
+            let (bw, bh) = buffer_dims(aw_px, ah_px, 4_000_000u64)
+            let dim = if app.modal is .None { 1.0 } else { 0.42 }
+            let ss = hq_ss(bw, bh, 3u32, 4_000_000u64)
+            let bufpx = render_pixels_hq(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, dim, ss)
             kitty_delete(mut out, KITTY_IMAGE_ID)
+            overlay_position(mut out, av.x, av.y)
+            kitty_transmit_rgba_z(mut out, bufpx, bw, bh, av.w, av.h, KITTY_IMAGE_ID, KITTY_UNDER_TEXT_Z)
+            overlay_restore(mut out)
+            wrote = true
+        }
+        if picker_update {
+            if thumb_opt is .Some(tr) {
+                let (tbw, tbh) = buffer_dims(tr.w.to_u32() * app.cell_w, tr.h.to_u32() * app.cell_h, 2_000_000u64)
+                let ss = hq_ss(tbw, tbh, 4u32, 2_500_000u64)
+                let bufpx = render_pixels_hq(app.picker.preview_image.pixels, app.picker.preview_image.w, app.picker.preview_image.h, ViewTransform {}, tbw, tbh, 0x131b25, 0x1b2633, 8u32, 1.0, ss)
+                kitty_delete(mut out, KITTY_PICKER_IMAGE_ID)
+                overlay_position(mut out, tr.x, tr.y)
+                kitty_transmit_rgba_z(mut out, bufpx, tbw, tbh, tr.w, tr.h, KITTY_PICKER_IMAGE_ID, 0i32)
+                overlay_restore(mut out)
+                wrote = true
+            }
+        }
+        if wrote { if !h.write(out.view_of()) { return false } }
+        if !want_main {
             app.overlay_live = false
             app.overlay_sent_key = 0u64
-            return h.write(out.view_of())
+            app.overlay_is_kitty = false
+        } else if main_update {
+            app.overlay_live = true
+            app.overlay_sent_key = app.overlay_key
+            app.overlay_is_kitty = true
         }
-        app.overlay_sent_key = 0u64
+        if !want_picker {
+            app.picker_live = false
+            app.picker_sent_key = 0u64
+        } else if picker_update {
+            app.picker_live = true
+            app.picker_sent_key = app.picker_overlay_key
+        }
         return true
     }
-    if app.overlay_live && app.overlay_sent_key == app.overlay_key { return true }
-    let av = viewer_avail(app.cols, app.rows)
-    if av.w == 0u16 || av.h == 0u16 { return true }
-    let aw_px = av.w.to_u32() * app.cell_w
-    let ah_px = av.h.to_u32() * app.cell_h
-    if app.protocol is .Kitty {
-        let (bw, bh) = buffer_dims(aw_px, ah_px, 260_000u64)
-        let bufpx = render_pixels(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, 1.0)
-        kitty_overlay(mut out, bufpx, bw, bh, av.w, av.h, av.x, av.y, KITTY_IMAGE_ID)
-        let ok = h.write(out.view_of())
-        if ok { app.overlay_live = true; app.overlay_sent_key = app.overlay_key }
-        return ok
-    } else if app.protocol is .Sixel {
-        let (bw, bh) = buffer_dims(aw_px, ah_px, 200_000u64)
-        let bufpx = render_pixels(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, 1.0)
-        sixel_overlay(mut out, bufpx, bw, bh, av.x, av.y)
-        let ok = h.write(out.view_of())
-        if ok { app.overlay_live = true; app.overlay_sent_key = app.overlay_key }
-        return ok
+    // 非 Kitty 或极小终端：先清理可能残留的 Kitty 覆盖层。
+    if app.overlay_live && app.overlay_is_kitty {
+        kitty_delete(mut out, KITTY_IMAGE_ID)
+        wrote = true
+        app.overlay_live = false
+        app.overlay_sent_key = 0u64
+        app.overlay_is_kitty = false
     }
-    let (bw, bh) = buffer_dims(aw_px, ah_px, 260_000u64)
-    let bufpx = render_pixels(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, 1.0)
-    let png = try { encode_png(move bufpx, bw, bh)? } catch {
-        image.Error.Malformed => return false,
-        image.Error.Unsupported => return false,
-        image.Error.PixelLimit { w: _, h: _ } => return false,
+    if app.picker_live {
+        kitty_delete(mut out, KITTY_PICKER_IMAGE_ID)
+        wrote = true
+        app.picker_live = false
+        app.picker_sent_key = 0u64
     }
-    iterm_overlay(mut out, png, av.w, av.h, av.x, av.y)
-    let ok = h.write(out.view_of())
-    if ok { app.overlay_live = true; app.overlay_sent_key = app.overlay_key }
-    ok
+    let want = app.modal is .None && app.has_img && app.load_error.is_empty() && (app.protocol is .Sixel || app.protocol is .Iterm) && !small_screen(app.cols, app.rows)
+    if !want {
+        app.overlay_live = false
+        app.overlay_sent_key = 0u64
+        if wrote { return h.write(out.view_of()) }
+        return true
+    }
+    let update = !app.overlay_live || app.overlay_sent_key != app.overlay_key
+    if update {
+        let av = viewer_avail(app.cols, app.rows)
+        let aw_px = av.w.to_u32() * app.cell_w
+        let ah_px = av.h.to_u32() * app.cell_h
+        if app.protocol is .Sixel {
+            let (bw, bh) = buffer_dims(aw_px, ah_px, 1_500_000u64)
+            let ss = hq_ss(bw, bh, 2u32, 1_200_000u64)
+            let bufpx = render_pixels_hq(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, 1.0, ss)
+            sixel_overlay(mut out, bufpx, bw, bh, av.x, av.y)
+        } else {
+            let (bw, bh) = buffer_dims(aw_px, ah_px, 4_000_000u64)
+            let ss = hq_ss(bw, bh, 2u32, 2_500_000u64)
+            let bufpx = render_pixels_hq(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, 0x0a0f15, 0x0a0f15, 0u32, 1.0, ss)
+            let png = try { encode_png(move bufpx, bw, bh)? } catch {
+                image.Error.Malformed => return false,
+                image.Error.Unsupported => return false,
+                image.Error.PixelLimit { w: _, h: _ } => return false,
+            }
+            iterm_overlay(mut out, png, av.w, av.h, av.x, av.y)
+        }
+        wrote = true
+        if !h.write(out.view_of()) { return false }
+        app.overlay_live = true
+        app.overlay_sent_key = app.overlay_key
+        app.overlay_is_kitty = false
+        return true
+    }
+    if wrote { return h.write(out.view_of()) }
+    true
 }
 
 /// 交互式 TUI 入口：打开宿主、探测图形协议并运行事件循环。
@@ -506,6 +621,7 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
         let _ = picker_open_at(mut app.picker, dir, "")
         app.modal = ModalKind.Picker
         app.overlay_key += 1u64
+        app.picker_overlay_key += 1u64
     }
     let rev = 1u64
     let buf: [u8; 4096] = [0; 4096]
@@ -540,6 +656,8 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
                         app.protocol = np
                         app.overlay_key += 1u64
                         app.overlay_sent_key = 0u64
+                        app.picker_overlay_key += 1u64
+                        app.picker_sent_key = 0u64
                     }
                 }
                 app.mono_cells = u.look.depth is .Mono
@@ -555,11 +673,13 @@ pub fn run_tui_command(command: str, path: str, protocol: Option<Protocol>, plai
         }
         rev += 1u64
     }
-    if app.overlay_live {
+    if app.overlay_live || app.picker_live {
         let out = std.bytes.Bytes.with_capacity(32u64)
         kitty_delete(mut out, KITTY_IMAGE_ID)
+        kitty_delete(mut out, KITTY_PICKER_IMAGE_ID)
         let _ = h.write(out.view_of())
         app.overlay_live = false
+        app.picker_live = false
     }
     let hc = terminal.Host.close(move h)
     if hc != 0 { return 1u8 }

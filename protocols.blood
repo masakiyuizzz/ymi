@@ -100,6 +100,10 @@ priv fn auto_protocol(caps: terminal.Caps, tty_out: bool, kitty_env: bool, iterm
 
 /// Kitty 图像编号（TUI 覆盖层使用）。
 pub const KITTY_IMAGE_ID: u32 = 42001
+/// Kitty 选图弹窗预览图编号（与主预览同时存在）。
+pub const KITTY_PICKER_IMAGE_ID: u32 = 42003
+/// 绘制在所有单元格（含非默认背景）之下的 z-index，用于在弹窗下方保留高精度主预览。
+pub const KITTY_UNDER_TEXT_Z: i32 = -1073741825
 /// 单个 Kitty APC 块携带的 base64 字符数上限。
 pub const KITTY_CHUNK: u64 = 4096u64
 
@@ -112,6 +116,11 @@ pub fn kitty_delete(mut out: std.bytes.Bytes, id: u32) {
 
 /// 将 RGBA8 像素直接传给 Kitty 并按 `cols x rows` 个单元格显示（光标不动）。
 pub fn kitty_transmit_rgba(mut out: std.bytes.Bytes, pixels: [u8], w: u32, h: u32, cols: u16, rows: u16, id: u32) {
+    kitty_transmit_rgba_z(mut out, pixels, w, h, cols, rows, id, 0i32)
+}
+
+/// 带 z-index 的 Kitty 传输；`z == 0` 时不写出 `z` 键。
+pub fn kitty_transmit_rgba_z(mut out: std.bytes.Bytes, pixels: [u8], w: u32, h: u32, cols: u16, rows: u16, id: u32, z: i32) {
     let b64 = std.enc.base64_str(pixels, std.enc.Base64.Standard)
     let total = b64.len()
     let pos = 0u64
@@ -133,6 +142,10 @@ pub fn kitty_transmit_rgba(mut out: std.bytes.Bytes, pixels: [u8], w: u32, h: u3
             out.push_str(",i=")
             out.push_u64(id.to_u64())
             out.push_str(",p=1,q=2,C=1")
+            if z != 0i32 {
+                out.push_str(",z=")
+                out.push_i64(z.to_i64())
+            }
         } else {
             if more { out.push_str("m=1") } else { out.push_str("m=0") }
         }
@@ -157,10 +170,15 @@ pub fn overlay_position(mut out: std.bytes.Bytes, col: u16, row: u16) {
 pub fn overlay_restore(mut out: std.bytes.Bytes) { out.push_str("\u{1b}8") }
 
 /// 生成 TUI 用 Kitty 覆盖层：先删旧图，再定位发送，最后恢复光标。
-pub fn kitty_overlay(mut out: std.bytes.Bytes, pixels: [u8], w: u32, h: u32, cols: u16, rows: u16, col: u16, row: u16, id: u32) {
+priv fn kitty_overlay(mut out: std.bytes.Bytes, pixels: [u8], w: u32, h: u32, cols: u16, rows: u16, col: u16, row: u16, id: u32) {
+    kitty_overlay_z(mut out, pixels, w, h, cols, rows, col, row, id, 0i32)
+}
+
+/// 带 z-index 的 Kitty 覆盖层。
+priv fn kitty_overlay_z(mut out: std.bytes.Bytes, pixels: [u8], w: u32, h: u32, cols: u16, rows: u16, col: u16, row: u16, id: u32, z: i32) {
     kitty_delete(mut out, id)
     overlay_position(mut out, col, row)
-    kitty_transmit_rgba(mut out, pixels, w, h, cols, rows, id)
+    kitty_transmit_rgba_z(mut out, pixels, w, h, cols, rows, id, z)
     overlay_restore(mut out)
 }
 

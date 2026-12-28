@@ -210,6 +210,68 @@ pub fn render_pixels(
 }
 
 /// 像素亮度（0..255，BT.709 近似整数权重）。
+/// 根据目标像素数与子像素预算选择超采样倍数（1..=max_ss）。
+pub fn hq_ss(pw: u32, ph: u32, max_ss: u32, budget_subpixels: u64) -> u32 {
+    if pw == 0u32 || ph == 0u32 || max_ss <= 1u32 { return 1u32 }
+    let base = pw.to_u64() * ph.to_u64()
+    let s = 1u32
+    while s < max_ss {
+        let next = s + 1u32
+        if base * next.to_u64() * next.to_u64() <= budget_subpixels { s = next } else { break }
+    }
+    s
+}
+
+/// 高质量渲染：以 `ss` 倍超采样做双线性采样，再按 `ss×ss` 盒式平均降采样到目标尺寸。
+/// `checker` 与 `dim` 的含义同 `render_pixels`，棋盘格边长以最终输出像素计。
+pub fn render_pixels_hq(
+    src: [u8], sw: u32, sh: u32, vt: ViewTransform,
+    out_w: u32, out_h: u32, bg_a: u32, bg_b: u32, checker: u32, dim: f64, ss: u32,
+) -> Vec<u8> {
+    let factor = if ss < 1u32 { 1u32 } else { ss }
+    if factor == 1u32 { return render_pixels(src, sw, sh, vt, out_w, out_h, bg_a, bg_b, checker, dim) }
+    if out_w == 0u32 || out_h == 0u32 { return Vec.filled<u8>(0u64, 0u8) }
+    let hi_w = out_w * factor
+    let hi_h = out_h * factor
+    let hi_checker = checker * factor
+    let hi = render_pixels(src, sw, sh, vt, hi_w, hi_h, bg_a, bg_b, hi_checker, dim)
+    let out = Vec.filled<u8>(out_w.to_u64() * out_h.to_u64() * 4u64, 255u8)
+    let n = factor.to_u64() * factor.to_u64()
+    let half = n / 2u64
+    let y = 0u32
+    while y < out_h {
+        let x = 0u32
+        while x < out_w {
+            let r = 0u64
+            let g = 0u64
+            let b = 0u64
+            let dy = 0u32
+            while dy < factor {
+                let dx = 0u32
+                while dx < factor {
+                    let hy = (y * factor + dy).to_u64()
+                    let hx = (x * factor + dx).to_u64()
+                    let i = (hy * hi_w.to_u64() + hx) * 4u64
+                    r += hi[i].to_u64()
+                    g += hi[i + 1u64].to_u64()
+                    b += hi[i + 2u64].to_u64()
+                    dx += 1u32
+                }
+                dy += 1u32
+            }
+            let idx = (y.to_u64() * out_w.to_u64() + x.to_u64()) * 4u64
+            out[idx] = ((r + half) / n).to_u8()
+            out[idx + 1u64] = ((g + half) / n).to_u8()
+            out[idx + 2u64] = ((b + half) / n).to_u8()
+            out[idx + 3u64] = 255u8
+            x += 1u32
+        }
+        y += 1u32
+    }
+    out
+}
+
+/// 像素亮度（0..255，BT.709 近似整数权重）。
 pub fn luminance(r: u8, g: u8, b: u8) -> u64 {
     (2126u64 * r.to_u64() + 7152u64 * g.to_u64() + 722u64 * b.to_u64()) / 10000u64
 }

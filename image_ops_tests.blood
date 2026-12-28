@@ -152,3 +152,47 @@ test "缩放与平移组合" {
     assert reset.zoom == 1.0 && reset.pan_x == 0.0 && reset.pan_y == 0.0
     assert reset.rotation == panned.rotation && reset.mirror_h == panned.mirror_h
 }
+
+test "宽图放大后水平平移有效（像素坐标系回归）" {
+    // 960×600 图片适配到 960×440 像素区域：适应缩放为 440/600，125% 时宽度 880 < 960 无需水平平移；
+    // 200% 时宽度 1408 > 960，应允许左右平移。
+    let z1 = zoom_view(ViewTransform {}, 1.25, 960, 600, 960, 440)
+    let p1 = pan_view(z1, 0.08, 0.0, 960, 600, 960, 440)
+    assert p1.pan_x == 0.0
+    let z2 = zoom_view(ViewTransform {}, 2.0, 960, 600, 960, 440)
+    let p2 = pan_view(z2, 0.08, 0.0, 960, 600, 960, 440)
+    assert std.f64.abs(p2.pan_x - 0.08) < 0.00001
+    let p3 = pan_view(p2, 0.08, 0.0, 960, 600, 960, 440)
+    assert std.f64.abs(p3.pan_x - 0.16) < 0.00001
+    // X 轴钳制上限 (1408-960)/(2*960)=0.23333，继续右移会被钳制。
+    let p4 = pan_view(p3, 0.5, 0.0, 960, 600, 960, 440)
+    assert std.f64.abs(p4.pan_x - 0.2333333333) < 0.00001
+    // 若错误地以单元格 96×22 作为坐标系，200% 时宽度仅 140.8 > 96 但 156% 时会被错误钳为 0。
+    let z156 = zoom_view(ViewTransform {}, 1.5625, 960, 600, 960, 440)
+    let p156 = pan_view(z156, 0.08, 0.0, 960, 600, 960, 440)
+    // 156.25% 时宽度 1100 > 960，上限 (1100-960)/(2*960)=0.0729167。
+    assert std.f64.abs(p156.pan_x - 0.0729166667) < 0.00001
+}
+
+test "超采样倍数与盒式降采样" {
+    // 960×440=422,400 像素；3× 超采样=3,801,600 ≤ 4,000,000。
+    assert hq_ss(960, 440, 3, 4_000_000) == 3u32
+    // 1920×880=1,689,600 像素；即使 2× 也超出 4,000,000 预算，退回原生 1×。
+    assert hq_ss(1920, 880, 3, 4_000_000) == 1u32
+    assert hq_ss(350, 320, 4, 2_500_000) == 4u32
+    assert hq_ss(1200, 800, 2, 5_000_000) == 2u32
+    assert hq_ss(0, 10, 3, 100) == 1u32
+    let white_bg = solid_image(2, 2, 200, 100, 50, 255)
+    let out = render_pixels_hq(white_bg, 2, 2, ViewTransform {}, 8, 8, 0x000000, 0x000000, 0u32, 1.0, 3u32)
+    assert out.len() == 8u64 * 8u64 * 4u64
+    assert pixel_at(out, 8, 4, 4) == (200u8, 100u8, 50u8, 255u8)
+    // 棋盘格边长按最终输出像素计：2 输出像素一格。
+    let clear: Vec<u8> = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let checker = render_pixels_hq(clear, 2, 2, ViewTransform {}, 4, 4, 0x102030, 0x405060, 2u32, 1.0, 2u32)
+    assert pixel_at(checker, 4, 0, 0) == (0x10u8, 0x20u8, 0x30u8, 255u8)
+    assert pixel_at(checker, 4, 2, 0) == (0x40u8, 0x50u8, 0x60u8, 255u8)
+    assert pixel_at(checker, 4, 0, 2) == (0x40u8, 0x50u8, 0x60u8, 255u8)
+    // 与 1× 直接渲染尺寸一致。
+    let one = render_pixels_hq(white_bg, 2, 2, ViewTransform {}, 8, 8, 0x000000, 0x000000, 0u32, 1.0, 1u32)
+    assert one.len() == out.len()
+}

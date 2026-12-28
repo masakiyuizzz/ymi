@@ -11,6 +11,9 @@ priv fn err_kind(args: Vec<str>) -> u8 {
         CliError.BadProtocol { value: _ } => 3u8,
         CliError.BadSize { value: _ } => 4u8,
         CliError.ExtraArg { arg: _ } => 5u8,
+        CliError.BadFormat { value: _ } => 6u8,
+        CliError.BadColor { value: _ } => 7u8,
+        CliError.BadAlign { value: _ } => 8u8,
     }
 }
 
@@ -32,7 +35,7 @@ test "命令行参数解析" {
     assert a.command == "view" && a.path == "photo.jpg"
     assert a.protocol == .Some(Protocol.Kitty)
     assert a.max_cols == 80u32 && a.max_rows == 24u32
-    assert a.align_left && !a.plain && !a.force_tui
+    assert a.align == 1u8 && !a.plain && !a.force_tui
     let ba: Vec<str> = ["-i", "--plain", "--size=40", "pic.png"]
     let b = parse_cli(ba)?
     assert b.force_tui && b.plain && b.max_cols == 40u32 && b.max_rows == 0u32
@@ -67,6 +70,54 @@ test "命令行错误分类" {
     assert err_kind(e5) == 5u8
     let e6: Vec<str> = ["view", "--size=0x5"]
     assert err_kind(e6) == 4u8
+    let e7: Vec<str> = ["-f", "bogus"]
+    assert err_kind(e7) == 6u8
+    let e8: Vec<str> = ["-c", "bogus"]
+    assert err_kind(e8) == 7u8
+    let e9: Vec<str> = ["--align", "sideways"]
+    assert err_kind(e9) == 8u8
+}
+
+test "chafa 兼容参数解析" {
+    // 典型 zsh 别名：chafa -f kitty -c full --fit-width --align center
+    let a1: Vec<str> = ["-f", "kitty", "-c", "full", "--fit-width", "--align", "center", "pic.png"]
+    let a = parse_cli(a1)?
+    assert a.protocol == .Some(Protocol.Kitty) && a.protocol_set
+    assert a.color_protocol.is_none() && !a.format_symbols
+    assert a.fit_width && a.align == 0u8 && a.path == "pic.png"
+    assert resolved_protocol(a) == .Some(Protocol.Kitty)
+    // -f symbols + -c 256 → 半块 256 色；-c none → ASCII
+    let a2: Vec<str> = ["-f", "symbols", "-c", "256"]
+    let b = parse_cli(a2)?
+    assert b.format_symbols && b.color_protocol == .Some(Protocol.C256)
+    assert resolved_protocol(b) == .Some(Protocol.C256)
+    let a4: Vec<str> = ["-f=iterm", "-c=16", "--align=top,left"]
+    let c = parse_cli(a4)?
+    assert c.protocol == .Some(Protocol.Iterm) && c.color_protocol == .Some(Protocol.C16) && c.align == 1u8
+    // -f sixels 归一到 Sixel；-f halfblocks 归一到 Half
+    let a5: Vec<str> = ["-f", "sixels", "photo.jpg"]
+    let d = parse_cli(a5)?
+    assert d.protocol == .Some(Protocol.Sixel)
+    let a6: Vec<str> = ["--format=symbols", "--colors=full"]
+    let e = parse_cli(a6)?
+    assert e.format_symbols && e.color_protocol.is_none() && resolved_protocol(e) == .Some(Protocol.Half)
+    // -c 单独使用推导为字符协议；-c full 保持自动
+    let a7: Vec<str> = ["-c", "16"]
+    let f = parse_cli(a7)?
+    assert resolved_protocol(f) == .Some(Protocol.C16)
+    let a8: Vec<str> = ["--colors=full"]
+    let g = parse_cli(a8)?
+    assert resolved_protocol(g).is_none()
+    // 各种对齐写法
+    let a9: Vec<str> = ["--align=bottom,right"]
+    let h = parse_cli(a9)?
+    assert h.align == 2u8
+    let a10: Vec<str> = ["--align", "mid,mid"]
+    let j = parse_cli(a10)?
+    assert j.align == 0u8
+    let a11: Vec<str> = ["--align", "top"]
+    let k = parse_cli(a11)?
+    assert k.align == 0u8
 }
 
 test "文本与路径工具" {
@@ -155,7 +206,7 @@ test "流式输出各协议结构" {
     let c16 = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.C16, img, m, base)) ?? ""
     assert c16.contains("\u{1b}[") && c16.contains("\u{2580}") && !c16.contains("38;")
     let asc = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.Ascii, img, m, base)) ?? ""
-    assert asc.contains("@") && !asc.contains("\u{1b}[")
+    assert asc.contains("%") && !asc.contains("\u{1b}[")
     let kt = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.Kitty, img, m, base)) ?? ""
     assert kt.contains("a=T,f=32,t=d,s=") && kt.contains("i=42002") && kt.ends_with("\u{1b}[0m")
     let sx = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.Sixel, img, m, base)) ?? ""
@@ -178,6 +229,37 @@ test "流式尺寸适配" {
     assert c2 == 4u32 && r2 == 20u32
     let (c3, r3) = fit_cells(10, 10, 0, 0, 10, 20)
     assert c3 == 1u32 && r3 == 1u32
+}
+
+test "按宽适配与左右对齐" {
+    let (c1, r1) = fit_cells_width(960, 600, 80, 10, 20)
+    assert c1 == 80u32 && r1 == 25u32
+    let (c2, r2) = fit_cells_width(100, 1000, 40, 10, 20)
+    assert c2 == 40u32 && r2 == 200u32
+    let (c3, r3) = fit_cells_width(10, 10, 0, 10, 20)
+    assert c3 == 1u32 && r3 == 1u32
+    let img = tiny_loaded()
+    let m = tiny_metrics()
+    let opt_r = StreamOptions { align: ALIGN_RIGHT, max_cols: 4u32, max_rows: 4u32 }
+    let sr = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.Half, img, m, opt_r)) ?? ""
+    // 20 列终端里 4 列图像右对齐：重置序列后有 16 个前导空格。
+    assert sr.starts_with("\r\u{1b}[0m                \u{1b}[38;2;")
+    let opt_l = StreamOptions { align: ALIGN_LEFT, max_cols: 4u32, max_rows: 4u32 }
+    let sl = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.Half, img, m, opt_l)) ?? ""
+    assert sl.starts_with("\r\u{1b}[0m\u{1b}[38;2;")
+    // fit_width：高图按宽度铺满后行数可超过 max_rows。
+    let img2 = LoadedImage {
+        img: image.Image { w: 100u32, h: 1000u32, pixels: Vec.filled<u8>(400_000u64, 200u8) },
+        fmt: "PNG".clone(),
+        file_size: 400_000u64,
+        channels: 4u8,
+        has_alpha: false,
+    }
+    let opt_w = StreamOptions { max_cols: 4u32, max_rows: 4u32, fit_width: true }
+    let sw = std.text.from_utf8_slice(stream_bytes_or_empty(Protocol.Ascii, img2, m, opt_w)) ?? ""
+    // 4 列×100 像素宽：scale=0.4，高 1000→400 像素→20 行。
+    let lines = sw.split("\n")
+    assert lines.len() == 21u64
 }
 
 test "筛选视图与滚动窗口" {

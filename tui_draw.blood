@@ -135,7 +135,9 @@ pub fn draw_frame(mut app: App, mut u: terminal.Screen) {
     let c = palette_main()
     let modal_open = !(app.modal is .None)
     let base_c = if modal_open { palette_dim(c) } else { c }
-    let overlay_covers = !modal_open && app.has_img && app.load_error.is_empty() && protocol_is_overlay(app.protocol)
+    // Kitty 覆盖层在弹窗打开时仍保留（压暗、全分辨率，置于单元格背景之下），其余协议仅在无弹窗时覆盖预览区。
+    let kitty_keep = app.has_img && app.load_error.is_empty() && app.protocol is .Kitty && !small_screen(app.cols, app.rows)
+    let overlay_covers = kitty_keep || (!modal_open && app.has_img && app.load_error.is_empty() && protocol_is_overlay(app.protocol))
     draw_viewer_base(app, mut u.grid, base_c, modal_open, overlay_covers)
     if app.modal is .Picker {
         draw_picker_modal(mut app, mut u.grid, c, app.mono_cells)
@@ -171,7 +173,8 @@ priv fn draw_viewer_base(app: App, mut g: terminal.Grid, c: Colors, modal_active
     } else if !app.has_img {
         draw_empty_state(mut g, c, pr)
     } else if overlay_covers {
-        fill_bg(mut g, av, c.checker_a)
+        // 透明单元格：Kitty 覆盖层以低于所有非默认背景的 z-index 绘制，弹窗与边框自然覆盖其上。
+        terminal.clear_rect(mut g, av, terminal.default_style())
     } else {
         let dim = if modal_active { 0.42 } else { 1.0 }
         draw_fallback_preview(app, mut g, c, av, dim)
@@ -293,7 +296,8 @@ fn draw_fallback_preview(app: App, mut g: terminal.Grid, c: Colors, av: ui.token
     if av.w == 0u16 || av.h == 0u16 { return }
     let bw = av.w.to_u32()
     let bh = av.h.to_u32() * 2u32
-    let buf = render_pixels(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, c.checker_a, c.checker_b, 2u32, dim)
+    let ss = hq_ss(bw, bh, 4u32, 2_000_000u64)
+    let buf = render_pixels_hq(app.pixels, app.img_w, app.img_h, app.vt, bw, bh, c.checker_a, c.checker_b, 2u32, dim, ss)
     if app.mono_cells || app.protocol is .Ascii {
         draw_ascii_cells(mut g, av, buf, bw, c.text, c.surface)
     } else {
@@ -557,6 +561,26 @@ fn preview_pair(mut g: terminal.Grid, x: u64, y: u64, max_x: u64, c: Colors, lab
     put_at(mut g, mut_x, y, max_x, value, cell_style(val_rgb, c.modal))
 }
 
+/// 选图弹窗中缩略图单元格区域；无可用预览图（未加载、失败、文件夹或空间不足）时返回 None。
+/// 绘制与 Kitty 上层覆盖层共用这一几何定义。
+pub fn picker_thumb_rect(app: App) -> Option<ui.tokens.Area> {
+    if small_screen(app.cols, app.rows) { return .None }
+    if !app.picker.preview_loaded || app.picker.preview_failed || app.picker.preview_is_dir { return .None }
+    let cur_opt = picker_current_index(app.picker)
+    if cur_opt is .None { return .None }
+    let L = modal_layout(app.cols, app.rows)
+    if !L.show_prev { return .None }
+    let r = L.prev
+    let w = r.w.to_u64()
+    let h = r.h.to_u64()
+    if w == 0u64 || h == 0u64 { return .None }
+    let pw = if w > 2u64 { w - 2u64 } else { 1u64 }
+    let info_h = 5u64
+    if h < info_h + 4u64 || pw < 10u64 { return .None }
+    let th = h - info_h - 1u64
+    .Some(ui.tokens.Area { x: r.x + 1u16, y: r.y, w: pw.to_u16(), h: th.to_u16() })
+}
+
 fn draw_preview_pane(app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Area, use_ascii: bool) {
     let x0 = r.x.to_u64()
     let w = r.w.to_u64()
@@ -591,18 +615,23 @@ fn draw_preview_pane(app: App, mut g: terminal.Grid, c: Colors, r: ui.tokens.Are
     }
     let px = x0 + 1u64
     let pw = if w > 2u64 { w - 2u64 } else { 1u64 }
-    let info_h = 5u64
     let info_y = y0
-    if h >= info_h + 4u64 && pw >= 10u64 {
-        let th = h - info_h - 1u64
+    let thumb_opt = picker_thumb_rect(app)
+    if thumb_opt is .Some(tr) {
+        let th = tr.h.to_u64()
         let tw32 = pw.to_u32()
         let th32 = th.to_u32()
-        let buf = render_pixels(app.picker.preview_image.pixels, app.picker.preview_image.w, app.picker.preview_image.h, ViewTransform {}, tw32, th32 * 2u32, c.checker_a, c.checker_b, 2u32, 1.0)
-        let tr = ui.tokens.Area { x: px.to_u16(), y: y0.to_u16(), w: pw.to_u16(), h: th.to_u16() }
-        if use_ascii {
-            draw_ascii_cells(mut g, tr, buf, tw32, c.text, c.modal)
+        if app.protocol is .Kitty {
+            // Kitty 下由后置的高分辨率覆盖层绘制缩略图，这里只铺不透明底色。
+            fill_bg(mut g, tr, c.modal)
         } else {
-            draw_halfblock(mut g, tr, buf, tw32)
+            let ss = hq_ss(tw32, th32 * 2u32, 4u32, 2_000_000u64)
+            let buf = render_pixels_hq(app.picker.preview_image.pixels, app.picker.preview_image.w, app.picker.preview_image.h, ViewTransform {}, tw32, th32 * 2u32, c.checker_a, c.checker_b, 2u32, 1.0, ss)
+            if use_ascii {
+                draw_ascii_cells(mut g, tr, buf, tw32, c.text, c.modal)
+            } else {
+                draw_halfblock(mut g, tr, buf, tw32)
+            }
         }
         info_y = y0 + th + 1u64
     } else if h >= 9u64 {

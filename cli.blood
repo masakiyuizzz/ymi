@@ -7,9 +7,12 @@ pub struct CliArgs {
     path: str = ""
     protocol: Option<Protocol> = .None
     protocol_set: bool = false
+    format_symbols: bool = false
+    color_protocol: Option<Protocol> = .None
     max_cols: u32 = 0
     max_rows: u32 = 0
-    align_left: bool = false
+    align: u8 = 0
+    fit_width: bool = false
     plain: bool = false
     force_tui: bool = false
     show_help: bool = false
@@ -23,6 +26,9 @@ pub enum CliError {
     MissingValue { opt: str },
     BadProtocol { value: str },
     BadSize { value: str },
+    BadFormat { value: str },
+    BadColor { value: str },
+    BadAlign { value: str },
     ExtraArg { arg: str },
 }
 
@@ -57,6 +63,7 @@ pub fn parse_size(s: str) -> Option<(u32, u32)> {
 }
 
 fn set_protocol(mut a: CliArgs, value: str) fails { CliError } {
+    a.format_symbols = false
     if ascii_lower(value.trim()) == "auto" {
         a.protocol = .None
         a.protocol_set = true
@@ -69,6 +76,79 @@ fn set_protocol(mut a: CliArgs, value: str) fails { CliError } {
         return
     }
     fail CliError.BadProtocol { value: value.clone() }
+}
+
+/// chafa 兼容的 `-f/--format`：支持 auto、kitty、iterm、sixels、sixel、symbols、half、c256、c16、ascii。
+fn set_format(mut a: CliArgs, value: str) fails { CliError } {
+    let low = ascii_lower(value.trim())
+    if low == "auto" {
+        a.protocol = .None
+        a.protocol_set = true
+        a.format_symbols = false
+        return
+    }
+    if low == "symbols" || low == "symbol" {
+        a.protocol = .None
+        a.protocol_set = false
+        a.format_symbols = true
+        return
+    }
+    let norm = if low == "sixels" { "sixel" } else if low == "halfblocks" || low == "blocks" { "half" } else { low.clone() }
+    let parsed_p = parse_protocol(norm)
+    if parsed_p is .Some(p) {
+        a.protocol = .Some(p)
+        a.protocol_set = true
+        a.format_symbols = false
+        return
+    }
+    fail CliError.BadFormat { value: value.clone() }
+}
+
+/// chafa 兼容的 `-c/--colors`。
+fn set_colors(mut a: CliArgs, value: str) fails { CliError } {
+    let low = ascii_lower(value.trim())
+    if low == "full" || low == "truecolor" || low == "24bit" || low == "auto" {
+        a.color_protocol = .None
+        return
+    }
+    if low == "256" || low == "240" {
+        a.color_protocol = .Some(Protocol.C256)
+        return
+    }
+    if low == "16" || low == "16/8" || low == "8" {
+        a.color_protocol = .Some(Protocol.C16)
+        return
+    }
+    if low == "none" || low == "2" {
+        a.color_protocol = .Some(Protocol.Ascii)
+        return
+    }
+    fail CliError.BadColor { value: value.clone() }
+}
+
+/// chafa 兼容的 `--align`：接受 center/left/right 及 top、bottom 等逗号组合。
+fn set_align(mut a: CliArgs, value: str) fails { CliError } {
+    let low = ascii_lower(value.trim())
+    if low.is_empty() { fail CliError.BadAlign { value: value.clone() } }
+    let parts = low.split(",")
+    let valid = false
+    let hor = ALIGN_CENTER
+    let saw_hor = false
+    let pi = 0u64
+    while pi < parts.len() {
+        let tok = ascii_lower(parts[pi].trim())
+        if tok == "left" { hor = ALIGN_LEFT; saw_hor = true; valid = true }
+        else if tok == "right" { hor = ALIGN_RIGHT; saw_hor = true; valid = true }
+        else if tok == "center" || tok == "centre" || tok == "middle" || tok == "mid" {
+            if !saw_hor { hor = ALIGN_CENTER; saw_hor = true }
+            valid = true
+        }
+        else if tok == "top" || tok == "bottom" { valid = true }
+        else { fail CliError.BadAlign { value: value.clone() } }
+        pi += 1u64
+    }
+    if !valid { fail CliError.BadAlign { value: value.clone() } }
+    a.align = hor
 }
 
 /// 解析参数列表（不含程序名）。
@@ -84,7 +164,8 @@ pub fn parse_cli(args: Vec<str>) -> CliArgs fails { CliError } {
             else if arg == "-v" { parsed.show_version_short = true; parsed.show_version_long = false }
             else if arg == "--version" { parsed.show_version_long = true; parsed.show_version_short = false }
             else if arg == "-i" || arg == "--tui" { parsed.force_tui = true }
-            else if arg == "--left" { parsed.align_left = true }
+            else if arg == "--left" { parsed.align = ALIGN_LEFT }
+            else if arg == "--fit-width" { parsed.fit_width = true }
             else if arg == "--plain" || arg == "--no-color" { parsed.plain = true }
             else if arg == "-p" || arg == "--protocol" {
                 i += 1u64
@@ -93,6 +174,39 @@ pub fn parse_cli(args: Vec<str>) -> CliArgs fails { CliError } {
             }
             else if arg.starts_with("--protocol=") {
                 set_protocol(mut parsed, arg[11u64..arg.len()].clone())?
+            }
+            else if arg.starts_with("-p=") {
+                set_protocol(mut parsed, arg[3u64..arg.len()].clone())?
+            }
+            else if arg == "-f" || arg == "--format" {
+                i += 1u64
+                if i >= args.len() { fail CliError.MissingValue { opt: arg.clone() } }
+                set_format(mut parsed, args[i])?
+            }
+            else if arg.starts_with("--format=") {
+                set_format(mut parsed, arg[9u64..arg.len()].clone())?
+            }
+            else if arg.starts_with("-f=") {
+                set_format(mut parsed, arg[3u64..arg.len()].clone())?
+            }
+            else if arg == "-c" || arg == "--colors" {
+                i += 1u64
+                if i >= args.len() { fail CliError.MissingValue { opt: arg.clone() } }
+                set_colors(mut parsed, args[i])?
+            }
+            else if arg.starts_with("--colors=") {
+                set_colors(mut parsed, arg[9u64..arg.len()].clone())?
+            }
+            else if arg.starts_with("-c=") {
+                set_colors(mut parsed, arg[3u64..arg.len()].clone())?
+            }
+            else if arg == "--align" {
+                i += 1u64
+                if i >= args.len() { fail CliError.MissingValue { opt: arg.clone() } }
+                set_align(mut parsed, args[i])?
+            }
+            else if arg.starts_with("--align=") {
+                set_align(mut parsed, arg[8u64..arg.len()].clone())?
             }
             else if arg == "-s" || arg == "--size" {
                 i += 1u64
@@ -189,6 +303,9 @@ fn report_cli_error(e: CliError) needs { std.sys.Stdio } {
         CliError.MissingValue { opt } => print_error(plain, "选项缺少参数", "选项   $opt", "运行 ymi --help 查看用法"),
         CliError.BadProtocol { value } => print_error(plain, "协议名称无效", "输入   $value", "可选 auto kitty iterm sixel half c256 c16 ascii"),
         CliError.BadSize { value } => print_error(plain, "尺寸格式不正确", "输入   $value", "示例 60x24 表示最多 60 列、24 行"),
+        CliError.BadFormat { value } => print_error(plain, "格式名称无效", "输入   $value", "可选 auto kitty iterm sixel symbols half c256 c16 ascii"),
+        CliError.BadColor { value } => print_error(plain, "颜色模式无效", "输入   $value", "可选 full 256 240 16 16/8 8 2 none auto"),
+        CliError.BadAlign { value } => print_error(plain, "对齐方式无效", "输入   $value", "可选 center left right，或 top,left 这类组合"),
         CliError.ExtraArg { arg } => print_error(plain, "参数过多", "多余   $arg", "一次只能指定一个图片或目录"),
     }
 }
@@ -208,6 +325,16 @@ fn env_flag(name: str) -> bool needs { std.sys.Env } {
     !t.is_empty() && t != "0" && ascii_lower(t) != "false"
 }
 
+/// 合并 `-f/--format`、`-c/--colors` 与 `-p/--protocol`，得到最终协议（None 表示自动）。
+fn resolved_protocol(a: CliArgs) -> Option<Protocol> {
+    if a.protocol_set { return a.protocol }
+    if a.format_symbols {
+        if a.color_protocol is .Some(cp) { return .Some(cp) }
+        return .Some(Protocol.Half)
+    }
+    a.color_protocol
+}
+
 /// CLI 主流程（在已提供宿主层的作用域内调用）。
 pub fn cli_main() -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
@@ -217,15 +344,19 @@ pub fn cli_main() -> u8
         CliError.MissingValue { opt } => { report_cli_error(CliError.MissingValue { opt: opt.clone() }); return 2u8 },
         CliError.BadProtocol { value } => { report_cli_error(CliError.BadProtocol { value: value.clone() }); return 2u8 },
         CliError.BadSize { value } => { report_cli_error(CliError.BadSize { value: value.clone() }); return 2u8 },
+        CliError.BadFormat { value } => { report_cli_error(CliError.BadFormat { value: value.clone() }); return 2u8 },
+        CliError.BadColor { value } => { report_cli_error(CliError.BadColor { value: value.clone() }); return 2u8 },
+        CliError.BadAlign { value } => { report_cli_error(CliError.BadAlign { value: value.clone() }); return 2u8 },
         CliError.ExtraArg { arg } => { report_cli_error(CliError.ExtraArg { arg: arg.clone() }); return 2u8 },
     }
     if env_flag("YMI_PLAIN") { parsed.plain = true }
-    if !parsed.protocol_set {
+    if !parsed.protocol_set && !parsed.format_symbols && parsed.color_protocol.is_none() {
         if std.sys.Env.var("YMI_PROTOCOL") is .Some(v) {
             let low = ascii_lower(v.trim())
             if !low.is_empty() && low != "auto" {
                 if parse_protocol(v) is .Some(p) {
                     parsed.protocol = .Some(p)
+                    parsed.protocol_set = true
                 } else {
                     print_error(parsed.plain, "环境变量 YMI_PROTOCOL 无效", "取值   $v", "可选 auto kitty iterm sixel half c256 c16 ascii")
                     return 2u8
@@ -236,12 +367,13 @@ pub fn cli_main() -> u8
     if parsed.show_help { let _ = write_stdout_text(help_text(parsed.plain)); return 0u8 }
     if parsed.show_version_long { let _ = write_stdout_text(version_long(parsed.plain)); return 0u8 }
     if parsed.show_version_short { let _ = write_stdout_text(version_short(parsed.plain)); return 0u8 }
+    let resolved = resolved_protocol(parsed)
     if parsed.path.is_empty() {
         if parsed.command == "info" {
             print_error(parsed.plain, "缺少图片路径", "用法   ymi info <图片>", "运行 ymi --help 查看用法")
             return 2u8
         }
-        return run_tui_command(parsed.command, "", parsed.protocol, parsed.plain)
+        return run_tui_command(parsed.command, "", resolved, parsed.plain)
     }
     let expanded = std.path.normalize(expand_home(parsed.path))
     let full = absolute_path(expanded)
@@ -265,11 +397,11 @@ pub fn cli_main() -> u8
         return 0u8
     }
     if st.kind is .Dir {
-        return run_tui_command("browse", full, parsed.protocol, parsed.plain)
+        return run_tui_command("browse", full, resolved, parsed.plain)
     }
     if parsed.command == "view" || parsed.force_tui {
-        return run_tui_command("view", full, parsed.protocol, parsed.plain)
+        return run_tui_command("view", full, resolved, parsed.plain)
     }
-    let opts = StreamOptions { protocol: parsed.protocol, max_cols: parsed.max_cols, max_rows: parsed.max_rows, align_left: parsed.align_left, plain: parsed.plain }
+    let opts = StreamOptions { protocol: resolved, max_cols: parsed.max_cols, max_rows: parsed.max_rows, align: parsed.align, fit_width: parsed.fit_width, plain: parsed.plain }
     run_stream(full, opts)
 }

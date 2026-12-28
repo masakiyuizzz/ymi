@@ -137,8 +137,9 @@ pub fn help_text(plain: bool) -> str {
     out.push("\n\n")
     let title = cli_paint(plain, c.accent, true, false, "用法")
     out.push("$title\n")
-    let usage: [str; 7] = [
+    let usage: [str; 8] = [
         "ymi [选项] <图片>          流式输出图片（类似 chafa）",
+        "ymi -f kitty -c full --fit-width --align center <图片>   chafa 风格调用",
         "ymi                      打开交互式 TUI 选图弹窗",
         "ymi <目录>                在指定目录打开选图弹窗",
         "ymi view [选项] [路径]    进入 TUI 查看器（图片或目录）",
@@ -153,11 +154,15 @@ pub fn help_text(plain: bool) -> str {
     out.push("\n")
     out.push(cli_paint(plain, c.accent, true, false, "选项"))
     out.push("\n")
-    let opts: [str; 7] = [
+    let opts: [str; 11] = [
         "-p, --protocol <协议>    auto kitty iterm sixel half c256 c16 ascii（默认 auto）",
+        "-f, --format <格式>      auto kitty iterm sixels symbols half c256 c16 ascii",
+        "-c, --colors <模式>      full 256 240 16 16/8 8 2 none（默认按终端能力）",
         "-s, --size <宽x高>       流式输出的最大单元格尺寸，例如 60x24",
+        "    --fit-width          流式输出按终端宽度铺满，高度可超出窗口",
+        "    --align <对齐>       center left right，或 top,left / mid,mid 等（默认 center）",
         "-i, --tui                以 TUI 查看图片",
-        "    --left               流式输出左对齐（默认居中）",
+        "    --left               等同 --align left（兼容旧用法）",
         "    --plain              纯文本样式（不加颜色）",
         "-h, --help               显示本帮助",
         "-v, --version            简短版本；--version 输出详细版本",

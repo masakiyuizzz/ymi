@@ -81,6 +81,25 @@ test "Kitty 覆盖层定位与恢复" {
     assert s.contains("c=2,r=1,i=99")
 }
 
+test "Kitty z-index 与双覆盖层编号" {
+    assert KITTY_IMAGE_ID == 42001u32 && KITTY_PICKER_IMAGE_ID == 42003u32
+    assert KITTY_UNDER_TEXT_Z < -1073741824i32
+    let px: Vec<u8> = [1u8, 2, 3, 255]
+    let out = std.bytes.Bytes.new()
+    kitty_transmit_rgba_z(mut out, px, 1, 1, 2, 1, KITTY_PICKER_IMAGE_ID, 0i32)
+    let s0 = bytes_text(out)
+    assert s0.contains("i=42003") && !s0.contains(",z=")
+    let out2 = std.bytes.Bytes.new()
+    kitty_transmit_rgba_z(mut out2, px, 1, 1, 2, 1, KITTY_PICKER_IMAGE_ID, KITTY_UNDER_TEXT_Z)
+    let s2 = bytes_text(out2)
+    assert s2.contains(",z=-1073741825")
+    let out3 = std.bytes.Bytes.new()
+    kitty_overlay_z(mut out3, px, 1, 1, 2, 1, 4, 6, KITTY_IMAGE_ID, KITTY_UNDER_TEXT_Z)
+    let s3 = bytes_text(out3)
+    assert s3.starts_with("\u{1b}_Ga=d,d=i,i=42001,q=2\u{1b}\\\u{1b}7\u{1b}[7;5H")
+    assert s3.contains(",z=-1073741825") && s3.ends_with("\u{1b}8")
+}
+
 test "iTerm2 内联图片序列" {
     let png: Vec<u8> = [137u8, 80, 78, 71, 1, 2, 3]
     let out = std.bytes.Bytes.new()

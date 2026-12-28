@@ -7,9 +7,15 @@ pub struct StreamOptions {
     protocol: Option<Protocol> = .None
     max_cols: u32 = 0
     max_rows: u32 = 0
-    align_left: bool = false
+    align: u8 = 0
+    fit_width: bool = false
     plain: bool = false
 }
+
+/// 水平对齐方式。
+pub const ALIGN_CENTER: u8 = 0u8
+pub const ALIGN_LEFT: u8 = 1u8
+pub const ALIGN_RIGHT: u8 = 2u8
 
 /// 图片加载失败原因。
 pub enum LoadError {
@@ -186,6 +192,14 @@ pub fn fit_cells(iw: u32, ih: u32, max_cols: u32, max_rows: u32, cell_w: u32, ce
     (std.num.min<u32>(std.num.max<u32>(cols, 1u32), max_cols), std.num.min<u32>(std.num.max<u32>(rows, 1u32), max_rows))
 }
 
+/// `--fit-width`：按可用宽度铺满，高度按比例计算并允许超出终端行数。
+pub fn fit_cells_width(iw: u32, ih: u32, max_cols: u32, cell_w: u32, cell_h: u32) -> (u32, u32) {
+    if iw == 0u32 || ih == 0u32 || max_cols == 0u32 { return (1u32, 1u32) }
+    let scale = (max_cols * cell_w).to_f64() / iw.to_f64()
+    let rows = ((ih.to_f64() * scale / cell_h.to_f64()) + 0.5).to_u32()
+    (max_cols, std.num.max<u32>(rows, 1u32))
+}
+
 /// 流式输出模式的背景色。
 pub const STREAM_BG: u32 = 0x0b1016
 /// Kitty 流式输出使用的图像编号。
@@ -193,14 +207,33 @@ pub const STREAM_IMAGE_ID: u32 = 42002
 
 /// 构造流式输出字节（不含错误提示）。
 pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, opts: StreamOptions) -> Vec<u8> fails { image.Error } {
-    let mc = if opts.max_cols > 0u32 { opts.max_cols } else if m.cols > 2u32 { m.cols - 2u32 } else { 1u32 }
+    let mc = if opts.max_cols > 0u32 {
+        opts.max_cols
+    } else if opts.fit_width {
+        if m.cols > 0u32 { m.cols } else { 1u32 }
+    } else if m.cols > 2u32 {
+        m.cols - 2u32
+    } else {
+        1u32
+    }
     let mr = if opts.max_rows > 0u32 { opts.max_rows } else if m.rows > 2u32 { m.rows - 2u32 } else { 1u32 }
-    let (cols, rows) = fit_cells(loaded.img.w, loaded.img.h, mc, mr, m.cell_w, m.cell_h)
-    let pad: u32 = if opts.align_left || m.cols <= cols { 0u32 } else { (m.cols - cols) / 2u32 }
+    let (cols, rows) = if opts.fit_width {
+        fit_cells_width(loaded.img.w, loaded.img.h, mc, m.cell_w, m.cell_h)
+    } else {
+        fit_cells(loaded.img.w, loaded.img.h, mc, mr, m.cell_w, m.cell_h)
+    }
+    let pad: u32 = if m.cols <= cols || opts.align == ALIGN_LEFT {
+        0u32
+    } else if opts.align == ALIGN_RIGHT {
+        m.cols - cols
+    } else {
+        (m.cols - cols) / 2u32
+    }
     let out = std.bytes.Bytes.with_capacity(4096u64)
     if proto is .Kitty || proto is .Iterm {
-        let (bw, bh) = buffer_dims(cols * m.cell_w, rows * m.cell_h, 600_000u64)
-        let buf = render_pixels(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0)
+        let (bw, bh) = buffer_dims(cols * m.cell_w, rows * m.cell_h, 8_000_000u64)
+        let ss = hq_ss(bw, bh, 2u32, 5_000_000u64)
+        let buf = render_pixels_hq(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0, ss)
         out.push_byte(13u8)
         let p = 0u32
         while p < pad { out.push_byte(' '); p += 1u32 }
@@ -214,8 +247,9 @@ pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, 
         while r < rows { out.push_str("\r\n"); r += 1u32 }
         out.push_str(ANSI_RESET)
     } else if proto is .Sixel {
-        let (bw, bh) = buffer_dims(cols * m.cell_w, rows * m.cell_h, 240_000u64)
-        let buf = render_pixels(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0)
+        let (bw, bh) = buffer_dims(cols * m.cell_w, rows * m.cell_h, 2_000_000u64)
+        let ss = hq_ss(bw, bh, 2u32, 1_200_000u64)
+        let buf = render_pixels_hq(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0, ss)
         let sx = sixel_encode(buf, bw, bh)
         out.push_byte(13u8)
         let p = 0u32
@@ -227,7 +261,8 @@ pub fn build_stream_bytes(proto: Protocol, loaded: LoadedImage, m: TermMetrics, 
     } else {
         let bw = cols
         let bh = rows * 2u32
-        let buf = render_pixels(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0)
+        let ss = hq_ss(bw, bh, 3u32, 1_500_000u64)
+        let buf = render_pixels_hq(loaded.img.pixels, loaded.img.w, loaded.img.h, ViewTransform {}, bw, bh, STREAM_BG, STREAM_BG, 0u32, 1.0, ss)
         out.push_byte(13u8)
         if proto is .Ascii {
             stream_ascii(mut out, buf, cols, rows, pad)
