@@ -470,7 +470,7 @@ fn settings_key(mut app: App, code: u32) needs { std.sys.Fs, std.sys.Clock } {
     }
 }
 
-fn app_open_dir_picker(mut app: App, dir: str, config_mode: bool, cache_mode: bool) needs { std.sys.Fs, std.sys.Clock } {
+priv fn app_open_dir_picker(mut app: App, dir: str, config_mode: bool, cache_mode: bool) needs { std.sys.Fs, std.sys.Clock } {
     let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
     std.mem.swap(mut app.picker, mut app.saved_picker)
     let _ = std.mem.replace(mut app.picker, picker_new())
