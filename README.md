@@ -20,10 +20,6 @@
 
 https://github.com/user-attachments/assets/e3de1c86-34fb-4177-99f6-40ebae544415
 
-[<img src="docs/assets/ymi-code-video-poster.jpg" alt="ymi 代码宣传片封面" width="640">](https://github.com/user-attachments/assets/e3de1c86-34fb-4177-99f6-40ebae544415)
-
-点击封面同样可以播放宣传片。
-
 ## 亮点
 
 - **Kitty 高清与无屏闪**：直接发送原始 RGBA，主图和选图预览使用双缓冲编号（`42001`/`42011`、`42003`/`42013`），先完整发送新图层再删除旧图层；打开弹窗不重传底层主图，切换图片与预览不再出现空白帧。
