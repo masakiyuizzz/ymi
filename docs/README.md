@@ -19,6 +19,8 @@
 
 ```text
 ymi_blood/
+├── blood                           # 环境护栏脚本（固定 Blood 0.0.25）
+├── .envrc                          # direnv 环境变量护栏
 ├── package.blood / package.lock    # Blood 包清单与锁定依赖（v0.0.25）
 ├── src/                            # 全部 Blood 源码与 *_tests.blood
 ├── fixtures/                       # 演示与测试图片

@@ -100,8 +100,8 @@ write_sums() {
 }
 
 if [ "$SOURCE_ONLY" -eq 0 ]; then
-    if ! command -v blood >/dev/null 2>&1; then
-        echo "未在 PATH 中找到 blood（可用 ~/.blood/bin/blood）" >&2
+    if [ ! -x "$ROOT/blood" ]; then
+        echo "未找到 $ROOT/blood 环境护栏脚本（固定 Blood 0.0.25）" >&2
         exit 1
     fi
     case "$LABEL" in
@@ -116,9 +116,9 @@ if [ "$SOURCE_ONLY" -eq 0 ]; then
     BIN="$STAGE/$PKG/ymi$EXT"
     echo "构建 $PKG${TARGET:+ (target=$TARGET)}"
     if [ -n "$TARGET" ]; then
-        (cd "$ROOT" && blood build ymi_blood.main --target "$TARGET" -o "$BIN")
+        (cd "$ROOT" && "$ROOT/blood" build ymi_blood.main --target "$TARGET" -o "$BIN")
     else
-        (cd "$ROOT" && blood build ymi_blood.main -o "$BIN")
+        (cd "$ROOT" && "$ROOT/blood" build ymi_blood.main -o "$BIN")
     fi
     cp "$ROOT/README.md" "$ROOT/LICENSE" "$STAGE/$PKG/"
     case "$LABEL" in

@@ -38,8 +38,8 @@
 要求：macOS 15+ Apple Silicon 或 Linux x86-64/arm64，Blood **0.0.25**，Clang 16+。跨平台现状见 [docs/cross-platform.md](docs/cross-platform.md)。
 
 ```sh
-blood pkg fetch                 # 首次或缓存缺失时拉取锁定依赖
-blood build ymi_blood.main -o ymi
+./blood pkg fetch               # 首次或缓存缺失时拉取锁定依赖
+./blood build ymi_blood.main -o ymi
 
 ./ymi                             # 打开 TUI，在当前目录弹出选图弹窗
 ./ymi fixtures                    # 在指定目录打开选图弹窗
@@ -52,10 +52,14 @@ blood build ymi_blood.main -o ymi
 ./ymi --help                      # 当前语言下的帮助
 ```
 
+根目录的 [`blood`](blood) 是环境护栏脚本，固定 `BLOOD_TOOLCHAIN=0.0.25` 并直接调用 `~/.blood/toolchains/v0.0.25/blood`；请用它（或等价的 `BLOOD_TOOLCHAIN=0.0.25 blood ...`）执行所有 Blood 命令。安装 direnv 后，[`.envrc`](.envrc) 也会在本目录自动导出该变量。
+
 ### 版本锁定
 
 - `package.blood` 写入 `toolchain: "0.0.25"` 与 `src: "src"`。
 - `package.lock` 将 `terminal`、`image`、`ui.tokens` 锁定到 `v0.0.25`（提交 `427981f4d5a53da52eaa1f70b75170bd23c2de46`），传递依赖 `ansi` 同样来自该提交。
+- 根目录 `./blood` 包装脚本与 `.envrc` 固定 `BLOOD_TOOLCHAIN=0.0.25`：即使本机默认工具链切到 0.0.26+，在 `ymi_blood` 内仍使用 0.0.25（0.0.26 的调度器不会自动降级执行更老的 `toolchain:` pin，必须由护栏或环境变量显式指定）。
+- 锁定期间不要执行 `blood toolchain use`、`blood pkg update`、`blood rewrite --to` 或 `BLOOD_TOOLCHAIN=local`；不要修改 `package.blood` 的 `toolchain` 与 `package.lock` 的 `v0.0.25` 引用。
 - 不引用 `blood-dev` 中 0.0.26 预发布 API；只参考其文档目录与文件组织方式。
 
 ## 文档
@@ -79,6 +83,8 @@ blood build ymi_blood.main -o ymi
 
 ```text
 ymi_blood/
+├── blood                        # 环境护栏：固定 Blood 0.0.25 运行命令
+├── .envrc                       # direnv：导出 BLOOD_TOOLCHAIN=0.0.25
 ├── package.blood / package.lock
 ├── src/                         # Blood 源码与测试
 ├── fixtures/                    # 演示与测试图片

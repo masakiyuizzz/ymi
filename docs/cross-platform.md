@@ -16,24 +16,24 @@ Blood 0.0.25 与官方 `terminal` 包已经提供多平台宿主实现（macOS /
 | 目标 | 结果 | 说明 |
 |---|---|---|
 | 原生 `arm64-apple-macosx` | 构建并运行验证 | 66 项测试、PTY 实测、`./ymi` 构建全部通过 |
-| `x86_64-apple-darwin` | 构建成功 | `blood build ymi_blood.main --target x86_64-apple-darwin -o ...` 生成可执行文件（未做运行时测试） |
+| `x86_64-apple-darwin` | 构建成功 | `./blood build ymi_blood.main --target x86_64-apple-darwin -o ...` 生成可执行文件（未做运行时测试） |
 | `x86_64-unknown-linux-gnu` | 代码生成通过，链接失败 | 本机 macOS `ld` 无法识别 GNU 选项；缺少 Linux 交叉链接器/sysroot，非源码编译错误 |
 | `x86_64-pc-windows-msvc` | 代码生成通过，链接失败 | 本机缺少 MSVC `link.exe` / Windows SDK；非源码编译错误 |
 | `aarch64-unknown-linux-gnu`、Windows arm64 | 未验证 | Blood 编译器声明了对应目标，需相应交叉工具链；Blood 0.0.25 的 Windows 支持本身标记为实验性 |
 
-因此 Blood 编译器支持 `blood build --target TRIPLE`，但**跨平台实际发行仍需在目标平台或配置对应交叉链接器/SDK 后完成最终链接与运行验证**；源码层面已避免 POSIX 路径假设，Windows/Linux 运行时兼容性仍以目标平台实测为准。
+因此 Blood 编译器支持 `./blood build --target TRIPLE`，但**跨平台实际发行仍需在目标平台或配置对应交叉链接器/SDK 后完成最终链接与运行验证**；源码层面已避免 POSIX 路径假设，Windows/Linux 运行时兼容性仍以目标平台实测为准。
 
 ## 交叉构建命令
 
 ```sh
 # macOS 另一架构（可在本机链接）
-blood build ymi_blood.main --target x86_64-apple-darwin -o ymi-x86_64
+./blood build ymi_blood.main --target x86_64-apple-darwin -o ymi-x86_64
 
 # Linux（需要 GNU 交叉链接器/glibc sysroot 或 Linux 主机）
-blood build ymi_blood.main --target x86_64-unknown-linux-gnu -o ymi-linux
+./blood build ymi_blood.main --target x86_64-unknown-linux-gnu -o ymi-linux
 
 # Windows x86-64 MSVC（需要 MSVC link.exe、Windows SDK 或 Windows 主机）
-blood build ymi_blood.main --target x86_64-pc-windows-msvc -o ymi.exe
+./blood build ymi_blood.main --target x86_64-pc-windows-msvc -o ymi.exe
 ```
 
 目标列表及状态以 Blood 0.0.25 的 `docs/targets.md` 为准；本项目锁定的依赖与编译方式见 [README.md](../README.md) 的“版本锁定”。

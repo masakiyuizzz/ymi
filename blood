@@ -1,0 +1,19 @@
+#!/bin/sh
+# ymi 环境护栏：始终使用 Blood 0.0.25，避免本机默认工具链升级后误用新版本。
+set -eu
+
+BLOOD_TOOLCHAIN=0.0.25
+export BLOOD_TOOLCHAIN
+
+BIN=""
+if [ -n "${HOME:-}" ] && [ -x "$HOME/.blood/toolchains/v0.0.25/blood" ]; then
+    BIN="$HOME/.blood/toolchains/v0.0.25/blood"
+elif [ -n "${LOCALAPPDATA:-}" ] && [ -x "$LOCALAPPDATA/Blood/toolchains/v0.0.25/bin/blood.exe" ]; then
+    BIN="$LOCALAPPDATA/Blood/toolchains/v0.0.25/bin/blood.exe"
+fi
+if [ -z "$BIN" ]; then
+    echo "未找到 Blood 0.0.25 工具链（~/.blood/toolchains/v0.0.25/blood）。" >&2
+    echo "请先安装：blood toolchain install 0.0.25" >&2
+    exit 1
+fi
+exec "$BIN" "$@"

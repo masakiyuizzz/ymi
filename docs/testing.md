@@ -1,12 +1,14 @@
 # 测试与验证
 
 ```sh
-blood check
-blood test
-blood lint
+./blood check
+./blood test
+./blood lint
 ```
 
-`blood test` 的结果为 **66 项全部通过**（0 失败、0 拒绝）：
+根目录 `./blood` 是环境护栏包装脚本（固定 Blood 0.0.25）；也可用 `BLOOD_TOOLCHAIN=0.0.25 blood ...`。
+
+`./blood test` 的结果为 **66 项全部通过**（0 失败、0 拒绝）：
 
 - `src/image_ops_tests.blood`（17）：旋转归一化/外接矩形/适应比例、平移限制、宽图水平平移回归（像素坐标系）、恒等/镜像/90°/360° 旋转、任意角度、透明合成与压暗、缓冲预算、亮度色阶、超采样倍数与盒式降采样。
 - `src/protocols_tests.blood`（15）：协议解析与自动选择、Kitty 删除/单块/分块/覆盖层头与 `z-index`/双编号、iTerm2 序列、Sixel 量化/多色带/长游程 RLE、16 色映射、半块/256/16/ASCII 输出、PNG 内联负载回读。
@@ -37,4 +39,4 @@ blood lint
 ## 测试数据与夹具
 
 - `fixtures/` 包含 PNG/JPEG/GIF/WebP/BMP/QOI/PPM、透明图、损坏文件与 `night/` 目录。
-- `blood test` 不依赖真实终端图形窗口；界面帧测试直接绘制到 `terminal.Screen` 网格并检查文本与样式。
+- `./blood test` 不依赖真实终端图形窗口；界面帧测试直接绘制到 `terminal.Screen` 网格并检查文本与样式。

@@ -42,12 +42,14 @@ packaging/build-release.sh --target x86_64-apple-darwin --label macos-x64
 packaging/build-release.sh --source
 ```
 
-本机当前环境需要 Blood 0.0.25 与 PATH：
+本机当前环境需要已安装 Blood 0.0.25 工具链（`~/.blood/toolchains/v0.0.25`）：
 
 ```sh
-export PATH="$HOME/.blood/bin:$PATH"
-BLOOD_TOOLCHAIN=local packaging/build-release.sh
+./blood --version          # 应输出 blood 0.0.25
+packaging/build-release.sh
 ```
+
+`build-release.sh` 通过根目录 `./blood` 护栏脚本调用编译器，始终使用 Blood 0.0.25，无需设置 `BLOOD_TOOLCHAIN=local`。
 
 Linux / Windows 目标：
 
