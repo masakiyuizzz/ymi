@@ -6,13 +6,23 @@
 
 **用 Blood 0.0.25 编写的终端图片查看器。**
 
-[快速开始](#快速开始) · [文档](docs/README.md) · [配置与缓存](docs/configuration.md) · [跨平台](docs/cross-platform.md)
+[宣传片](#宣传片) · [快速开始](#快速开始) · [文档](docs/README.md) · [配置与缓存](docs/configuration.md) · [跨平台](docs/cross-platform.md)
 
 </div>
 
 **ymi**（包名 `ymi_blood`）既能像 chafa 一样把图片直接流式输出到终端，也能进入全屏 TUI，用 yazi 风格的三栏弹窗选择图片，在页面内高清预览、旋转、镜像、缩放和平移。
 
 主显示协议是 **Kitty 图形协议**，同时提供 iTerm2、Sixel、真彩半块、256 色半块、16 色半块与 ASCII 回退；界面、帮助、错误提示和设置支持**中文 / English 双语**。默认配置目录为 `~/.config/ym/ymi/`（内含 `config.toml`），默认渲染缓存目录为 `~/Pictures/ymi/`；两者都可在设置中通过同一套 yazi 目录弹窗自定义，并**整体移动整个 `ymi/` 目录**（包含其中的全部文件与子目录），而不是只移动单个文件。
+
+## 宣传片
+
+64.5 秒、1920×1080、30fps。画面由 HTML/CSS/GSAP 逐帧渲染，配乐与音效由代码合成，覆盖 Blood、ymi 的构建、TUI、七种协议与 66 项测试。
+
+https://github.com/user-attachments/assets/e3de1c86-34fb-4177-99f6-40ebae544415
+
+[<img src="docs/assets/ymi-code-video-poster.jpg" alt="ymi 代码宣传片封面" width="640">](https://github.com/user-attachments/assets/e3de1c86-34fb-4177-99f6-40ebae544415)
+
+点击封面同样可以播放宣传片。
 
 ## 亮点
 
@@ -91,6 +101,7 @@ ymi_blood/
 ├── docs/
 │   ├── README.md                # 文档索引
 │   ├── assets/blood.svg         # Blood 标志图
+│   ├── assets/ymi-code-video-poster.jpg # 宣传片封面
 │   ├── assets/screenshots/      # 界面截图
 │   └── *.md                     # 专题文档
 ├── releases/                    # GitHub 发布元数据与 v1.0.0 Release notes

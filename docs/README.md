@@ -2,6 +2,8 @@
 
 面向使用、配置与维护 **ymi**（Blood **0.0.25**）的说明。首次使用可从根目录 [README](../README.md) 开始；界面与 CLI 帮助支持中文 / English。
 
+根目录 [README](../README.md#宣传片) 提供 64.5 秒代码生成的宣传片（内嵌播放）与封面。
+
 | 页面 | 内容 |
 | --- | --- |
 | [`usage.md`](usage.md) | 命令行参数、chafa 兼容用法、环境变量与显示协议自动回退 |
@@ -27,6 +29,7 @@ ymi_blood/
 ├── docs/
 │   ├── README.md                   # 本索引
 │   ├── assets/blood.svg            # Blood 标志图
+│   ├── assets/ymi-code-video-poster.jpg # 宣传片封面
 │   ├── assets/screenshots/         # PTY 输出转绘的界面截图
 │   └── *.md                        # 使用、配置、TUI、架构、测试、平台文档
 ├── releases/                       # GitHub 发布元数据与 v1.0.0 Release notes
